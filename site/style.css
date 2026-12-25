@@ -428,6 +428,12 @@ s { text-decoration-thickness: 1px; }
   .ghead { grid-template-columns: 300px minmax(0, 1fr); gap: 14px 18px; }
   .ghead h2:only-child, .gbuy { grid-column: 1 / -1; }
 }
+/* 用滑鼠的電腦不能用手指滑：地區列與預告片列露出細捲軸，後面的才選得到 */
+@media (hover: hover) and (pointer: fine) {
+  .regions, .videos { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; padding-bottom: 8px; }
+  .regions::-webkit-scrollbar, .videos::-webkit-scrollbar { display: block; height: 10px; }
+}
+
 @media (min-width: 700px) {
   .list, .rowlist { padding-left: 16px; padding-right: 16px; }
   .gpanel { padding-left: 16px; padding-right: 16px; }

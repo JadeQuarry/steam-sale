@@ -96,7 +96,8 @@
     return { text: `剩 ${Math.floor(hours / 24)} 天（${md(end * 1000)} 止）`, soon: false };
   }
   const live = (end) => !end || end * 1000 > Date.now();
-  const normQ = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s\-–—:：・·!！?？'’"“”()（）~～™®©]+/g, '');
+  // 比對名稱用：不分大小寫、全形半形、重音（é＝e），也不管空白、標點和 ™® 這類符號
+  const normQ = (s) => String(s || '').replace(/[™®©℠]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFKC').toLowerCase().replace(/[\s\-–—:：・·!！?？'’"“”()（）~～,，.。、&/_「」『』《》【】[\]]+/g, '');
 
   // ───────── 圖片 ─────────
   // 先放一塊帶首字的色塊，圖片載得到才蓋上去（第一台主機載不到就換第二台，都不行就維持色塊）
@@ -444,6 +445,7 @@
     if (!ready.length) {
       saleDom.count.textContent = `正在讀取${c.name}的特價清單…`;
       saleDom.list.replaceChildren();
+      viewRows = []; // 讀取期間清單是空的，會觸發「往下載入更多」；清掉才不會把上一個地區的遊戲接上來
       return;
     }
     const q = normQ(S.q);
@@ -895,6 +897,7 @@
 
   // 放大檢視：截圖可以左右滑，預告片直接播放。按返回或關閉回到遊戲頁
   let viewerPushed = false;
+  let viewerStep = null; // 放大檢視開著時：換上一張（-1）或下一張（1），給方向鍵用
   function openViewer(kind, i) {
     if (!game) return;
     viewerPushed = setHash(`#g/${game.id}/${kind}${i}`, true);
@@ -915,6 +918,7 @@
     v.hidden = true;
     v.replaceChildren();
     viewerPushed = false;
+    viewerStep = null;
   }
   function showViewer(kind, i) {
     const g = game;
@@ -965,11 +969,7 @@
     v.hidden = false;
     show(cur);
     close.focus();
-    v.onkeydown = (ev) => {
-      if (ev.target.tagName === 'VIDEO') return;
-      if (ev.key === 'ArrowLeft') show(cur - 1);
-      else if (ev.key === 'ArrowRight') show(cur + 1);
-    };
+    viewerStep = (d) => show(cur + d);
   }
 
   // ───────── 搜尋比價 ─────────
@@ -1433,9 +1433,25 @@
     else return;
     el.hidden = false;
   }
+  // 網頁一直開著沒關（例如加到主畫面的）：切回來時更新「幾小時前」；超過十分鐘就看有沒有新一批資料，有的話整頁重新載入
+  let dataAt = Date.now();
+  async function checkFresh() {
+    showUpdated();
+    if (Date.now() - dataAt < 600000) return;
+    dataAt = Date.now();
+    const busy = () => S.tab === 'admin' || !$('#viewer').hidden || /^(INPUT|SELECT)$/.test((document.activeElement || {}).tagName); // 正在打字、看圖或改設定就先不打擾
+    try {
+      const m = await getJson('meta.json');
+      if (m.updated !== S.meta.updated && !busy()) location.reload();
+    } catch {
+      /* 沒網路就沿用手上的資料 */
+    }
+  }
+
   async function start() {
     document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab, true)));
     document.addEventListener('keydown', (ev) => {
+      if (viewerStep && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && ev.target.tagName !== 'VIDEO') return viewerStep(ev.key === 'ArrowLeft' ? -1 : 1);
       if (ev.key !== 'Escape') return;
       if (!$('#viewer').hidden) closeViewer();
       else if (game) closeGame();
@@ -1474,7 +1490,9 @@
     ready = true;
     // 網頁一直開著沒關（例如加到主畫面的）：切回來時，超過三分鐘就重讀一次設定
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && Date.now() - siteAt > 180000) loadSite().then((changed) => { if (changed) redrawAll(); });
+      if (document.visibilityState !== 'visible') return;
+      checkFresh();
+      if (Date.now() - siteAt > 180000) loadSite().then((changed) => { if (changed) redrawAll(); });
     });
     // 連點左上角的標題五下：打開管理員設定（加到主畫面後沒有網址列可以打 #admin）
     let taps = [];
