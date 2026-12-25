@@ -37,6 +37,9 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      # 網站剛發布的那幾秒，新舊檔案會混在一起，等它穩定再讀
+      - if: github.event_name == 'workflow_run'
+        run: sleep 90
       - run: bash scripts/ci/notify.sh
         env:
           NOTIFY_KEY: ${{ secrets.NOTIFY_KEY }}
