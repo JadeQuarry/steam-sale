@@ -70,6 +70,10 @@ jobs:
         uses: actions/configure-pages@v6
 
       - if: steps.run.outputs.deploy == '1'
+        name: 替樣式與程式檔加上版本號（重新整理就會拿到新版）
+        run: node scripts/ci/stamp.mjs site
+
+      - if: steps.run.outputs.deploy == '1'
         uses: actions/upload-pages-artifact@v5
         with:
           path: site
