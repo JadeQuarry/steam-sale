@@ -1,0 +1,5 @@
+node_modules/
+state/
+cache/
+site/data/
+.DS_Store

@@ -1,0 +1,87 @@
+name: 更新特價資料
+
+# 這個檔只管「什麼時候跑」和「發布網站」，實際的工作都寫在 scripts/ci/run.sh。
+on:
+  schedule:
+    # GitHub 用的是 UTC 時間。Steam 的特價在台灣時間凌晨 2 點（夏令時間為 1 點）換檔，
+    # 下面兩行等於台灣時間每天 02:23 與 14:23 各更新一次。
+    - cron: '23 18 * * *'
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'update＝更新資料並發布網站；probe＝只檢查各資料來源連不連得上'
+        type: choice
+        options: [update, probe]
+        default: update
+      args:
+        description: '進階參數（平常留空）'
+        type: string
+        default: ''
+  push:
+    branches: [main]
+    paths: ['site/**', 'scripts/**', 'package.json', '.github/workflows/update.yml']
+
+permissions:
+  contents: write # 把追蹤紀錄存回 state 分支
+  pages: write # 發布網站
+  id-token: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      deploy: ${{ steps.run.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      # 可以重抓的大檔（遊戲資料、各地區價格）放在 GitHub 的快取，不佔 repository 空間
+      - uses: actions/cache/restore@v6
+        with:
+          path: cache
+          key: data-v1-${{ github.run_id }}
+          restore-keys: data-v1-
+
+      - id: run
+        name: 抓各地區價格並產生資料
+        run: bash scripts/ci/run.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode || 'update' }}
+          ARGS: ${{ inputs.args }}
+
+      - if: steps.run.outputs.deploy == '1'
+        uses: actions/cache/save@v6
+        with:
+          path: cache
+          key: data-v1-${{ github.run_id }}
+
+      - if: steps.run.outputs.deploy == '1'
+        uses: actions/configure-pages@v6
+
+      - if: steps.run.outputs.deploy == '1'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: update
+    if: needs.update.outputs.deploy == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

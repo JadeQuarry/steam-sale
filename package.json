@@ -1,0 +1,12 @@
+{
+  "name": "steam-sale",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Steam 各地區特價查詢（個人用）",
+  "scripts": {
+    "update": "node --max-old-space-size=6144 scripts/fetch.mjs",
+    "test": "node --test scripts/test/*.test.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

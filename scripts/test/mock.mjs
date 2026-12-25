@@ -1,0 +1,85 @@
+// 測試用的假 Steam：照真實回應的格式回資料，但完全不連網。
+import { HOME } from '../lib/config.mjs';
+
+const SIGN = { TWD: (x) => `NT$ ${x}`, JPY: (x) => `¥${x}`, USD: (x) => `$${x}`, HKD: (x) => `HK$ ${x}` };
+export const MOCK_COUNTRIES = [
+  { cc: 'TW', name: '台灣', cur: 'TWD', lang: 'tchinese', sign: /NT\$/ },
+  { cc: 'JP', name: '日本', cur: 'JPY', lang: 'japanese', sign: /¥/ },
+  { cc: 'US', name: '美國', cur: 'USD', lang: 'english', sign: /^\$/ },
+  { cc: 'HK', name: '香港', cur: 'HKD', sign: /HK\$/ },
+];
+const H = (n) => (n.toString(16).padStart(8, '0') + 'ab12cd34ef56ab78cd90ef12ab34cd56ef789012').slice(0, 40);
+
+// 一款假遊戲。price：{ 地區: [原價, 特價或 null, 截止秒數] }（都是一般金額，不是放大 100 倍的）
+export function game(id, o = {}) {
+  return {
+    id, zh: o.zh || `遊戲${id}`, en: o.en || `Game ${id}`, ja: o.ja || o.en || `Game ${id}`, sc: o.sc || o.en || `Game ${id}`,
+    reviews: o.reviews ?? 500, pct: o.pct ?? 90, zhReviews: o.zhReviews ?? 20, zhPct: o.zhPct ?? 80,
+    langs: o.langs || [0, 7], audio: o.audio || [0], tags: o.tags || [19, 21], desc: o.desc || [], cats: o.cats || [2, 28], deck: o.deck ?? 3, hidden: !!o.hidden,
+    price: o.price || {}, rel: o.rel || 1700000000,
+  };
+}
+
+export class MockSteam {
+  constructor(games) {
+    this.games = new Map(games.map((g) => [g.id, g]));
+    this.log = []; // 收到過哪些查詢
+    this.down = new Set(); // 這些地區假裝連不上
+    this.miss = new Set(); // 翻清單時故意漏掉這些編號（模擬翻頁途中順序變動）
+    this.badCurrency = new Set();
+    this.rates = true;
+    this.fetch = this.fetch.bind(this);
+  }
+  item(g, ctx, data) {
+    const cc = ctx.country_code;
+    const name = { tchinese: g.zh, japanese: g.ja, schinese: g.sc }[ctx.language] || g.en;
+    const it = { item_type: 0, id: g.id, success: 1, visible: !g.hidden, name, appid: g.id, type: 0, categories: { supported_player_categoryids: g.cats.filter((x) => x < 28), feature_categoryids: [22], controller_categoryids: g.cats.filter((x) => x === 28) } };
+    if (g.desc.length) it.content_descriptorids = g.desc;
+    const p = g.price[cc];
+    if (p) {
+      const cur = this.badCurrency.has(cc) ? 'EUR' : { TW: 'TWD', JP: 'JPY', US: 'USD', HK: 'HKD' }[cc];
+      const now = p[1] ?? p[0];
+      const cents = (x) => String(Math.round(x * 100));
+      it.best_purchase_option = { packageid: g.id + 1, final_price_in_cents: cents(now), formatted_final_price: (SIGN[cur] || ((x) => `${x}€`))(now), user_can_purchase_as_gift: true };
+      if (p[1] !== null && p[1] !== undefined) {
+        Object.assign(it.best_purchase_option, { original_price_in_cents: cents(p[0]), discount_pct: Math.round((1 - p[1] / p[0]) * 100), active_discounts: [{ discount_amount: cents(p[0] - p[1]), discount_end_date: p[2] }, { discount_amount: '1', discount_end_date: p[2] + 9999 }] });
+      }
+    }
+    if (data.include_reviews) {
+      it.reviews = g.reviews ? { summary_filtered: { review_count: g.reviews, percent_positive: g.pct }, summary_language_specific: { review_count: g.zhReviews, percent_positive: g.zhPct } } : {};
+      it.supported_languages = g.langs.map((l) => ({ elanguage: l, eadditionallanguage: -1, supported: true, full_audio: g.audio.includes(l), subtitles: true }));
+      it.tagids = g.tags;
+      it.platforms = { windows: true, steam_deck_compat_category: g.deck, steam_machine_compat_category: 2 };
+      it.release = { steam_release_date: g.rel };
+      it.assets = { asset_url_format: `steam/apps/${g.id}/\${FILENAME}?t=1`, small_capsule: g.id % 20 ? `${H(g.id)}/capsule_231x87_tchinese.jpg` : 'capsule_231x87.jpg', header: `${H(g.id + 1)}/header_alt_assets_3.jpg` };
+    }
+    if (data.include_basic_info) {
+      it.basic_info = { short_description: `${g.zh}的介紹。`, publishers: [{ name: '發行商' }], developers: [{ name: '開發商' }] };
+      it.screenshots = { all_ages_screenshots: [2, 1].map((k) => ({ filename: `steam/apps/${g.id}/${H(k)}/ss_${H(k)}.jpg?t=1`, ordinal: k })), mature_content_screenshots: [{ filename: 'x', ordinal: 3 }] };
+      it.trailers = { highlights: [{ all_ages: true, screenshot_medium: `257/${H(9)}/movie_600x337.jpg`, adaptive_trailers: [{ encoding: 'hls_h264', cdn_path: `${g.id}/55/${H(8)}/1700/hls_264_master.m3u8` }] }] };
+      it.game_rating = { rating: 'C15', agency: 13, descriptors: ['暴力'] };
+    }
+    return it;
+  }
+  async fetch(url) {
+    const u = new URL(url);
+    const json = (x) => new Response(JSON.stringify(x), { status: 200 });
+    if (u.host.includes('jsdelivr') || u.host.includes('currency') || u.host.includes('er-api')) {
+      return this.rates ? json({ date: '2026-12-25', twd: { usd: 0.03125, jpy: 5, hkd: 0.25, twd: 1 } }) : new Response('x', { status: 404 });
+    }
+    if (u.host === 'store.steampowered.com') return json(Array.from({ length: 120 }, (_, k) => ({ tagid: k + 1, name: '標籤' + (k + 1) })));
+    const q = JSON.parse(u.searchParams.get('input_json'));
+    const cc = q.context.country_code;
+    this.log.push({ kind: u.pathname.includes('GetItems') ? 'items' : 'query', cc, ...q });
+    if (this.down.has(cc)) return new Response('no', { status: 404 });
+    if (u.pathname.includes('GetItems')) {
+      return json({ response: { store_items: q.ids.map(({ appid }) => (this.games.get(appid) ? this.item(this.games.get(appid), q.context, q.data_request) : { appid, id: appid, success: 8 })).filter((x) => x.success === 1) } });
+    }
+    const pf = q.query.filters.price_filters;
+    let list = [...this.games.values()].filter((g) => (cc === HOME ? !g.noTW : true) && g.price[cc] !== undefined && (!pf.min_discount_percent || (g.price[cc][1] ?? null) !== null) && !this.miss.has(`${cc}:${g.id}`));
+    list.sort(q.query.sort === 12 ? (a, b) => b.reviews - a.reviews : (a, b) => a.id - b.id);
+    const total = list.length;
+    list = list.slice(q.query.start, q.query.start + q.query.count);
+    return json({ response: { metadata: { total_matching_records: total, start: q.query.start, count: list.length }, ids: list.map((g) => ({ appid: g.id })), ...(q.data_request ? { store_items: list.map((g) => this.item(g, q.context, q.data_request)) } : {}) } });
+  }
+}

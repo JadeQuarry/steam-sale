@@ -1,0 +1,261 @@
+#!/usr/bin/env node
+// 主程式：向 Steam 抓各地區的特價 → 換算匯率 → 累積最低價 → 產生網頁要讀的資料檔。
+// 用法：node scripts/fetch.mjs      （GitHub Actions 每天會自動執行兩次）
+//
+// 三個資料夾：
+//   state/      一定要留住的紀錄（從哪天開始追蹤、台灣區的最低價），存在 repository 的 state 分支
+//   cache/      可以重抓的東西（遊戲基本資料、詳細資料、各地區價格），存在 GitHub 的快取；不見了下次會自動重抓
+//   site/data/  產生出來給網頁讀的檔
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { COUNTRIES, HOME, HOST_LIMITS, USER_AGENT, limit } from './lib/config.mjs';
+import { createHttp } from './lib/http.mjs';
+import { getRates } from './lib/rates.mjs';
+import { crawl, topIds, getItems, getTagNames, parseBase, parseDetail, parsePrice, DATA_PRICE, DATA_BASE, DATA_FULL, F } from './lib/steam.mjs';
+import { Region, onSale, P, C } from './lib/prices.mjs';
+import { buildSite } from './lib/build.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+async function readJson(file, fallback) {
+  try {
+    return JSON.parse(await fs.readFile(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+async function writeJson(file, data) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify(data));
+}
+const num = (n) => Number(n).toLocaleString('en-US');
+
+export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), log = console.log, env = process.env, sleep, countries = COUNTRIES } = {}) {
+  const lim = (k) => limit(k, env);
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const today = Math.floor(nowSec / 86400);
+  const S = (f) => path.join(stateDir, f);
+  const K = (f) => path.join(cacheDir, f);
+  const t0 = Date.now();
+  const expired = () => Date.now() - t0 > lim('FETCH_MINUTES') * 60000;
+  const notes = [];
+  const warn = (m) => {
+    notes.push(m);
+    log('⚠ ' + m);
+  };
+  const crawlOpt = { size: lim('PAGE_SIZE'), step: lim('PAGE_STEP'), ...(sleep ? { sleep } : {}) };
+  const detailOpt = { shots: lim('MAX_SHOTS'), videos: lim('MAX_VIDEOS'), tags: lim('MAX_TAGS') };
+
+  // ── 讀取上次留下的紀錄 ──
+  const meta = await readJson(S('meta.json'), {});
+  meta.since ||= now.toISOString().slice(0, 10);
+  meta.sinceDay = Math.floor(Date.parse(meta.since + 'T00:00:00Z') / 86400000);
+  meta.region ||= {};
+  const base = await readJson(K('base.json'), null);
+  const games = new Map(base ? base.map((g) => [g.id, g]) : []);
+  for (const g of games.values()) delete g.id;
+  const nameRaw = await readJson(K('names.json'), {});
+  const names = {};
+  for (const k of ['en', 'ja', 'sc']) names[k] = new Map(Object.entries(nameRaw[k] || {}).map(([id, n]) => [Number(id), n]));
+  const detail = new Map();
+  try {
+    for (const line of (await fs.readFile(K('detail.txt'), 'utf8')).split('\n')) {
+      const t = line.indexOf('\t');
+      if (t > 0) detail.set(Number(line.slice(0, t)), line.slice(t + 1));
+    }
+  } catch {
+    /* 還沒有快取 */
+  }
+  const regions = new Map();
+  for (const c of countries) {
+    const rg = new Region(c.cc);
+    rg.load(await readJson(K(`price-${c.cc}.json`), null));
+    regions.set(c.cc, rg);
+    if (!rg.map.size) delete (meta.region[c.cc] ||= {}).full; // 快取不見了：定價也要重抓
+  }
+  regions.get(HOME).loadLows(await readJson(S(`low-${HOME}.json`), null));
+  log(`上次的紀錄：遊戲 ${num(games.size)} 款、詳細資料 ${num(detail.size)} 款，從 ${meta.since} 開始追蹤`);
+
+  // ── 1. 匯率 ──
+  const rr = await getRates(http, [...new Set(countries.map((c) => c.cur))]);
+  if (rr) {
+    meta.rates = rr.rates;
+    meta.ratesDate = rr.date;
+  } else if (meta.rates) warn('匯率來源暫時連不上，沿用上次的匯率');
+  else throw new Error('拿不到匯率，而且沒有上次的匯率可用');
+
+  // ── 2. 台灣區：名稱、好評率、語言、價格 ──
+  const setBase = (it, extra = 0) => {
+    if (!it.name || it.visible === false) return false;
+    const g = parseBase(it);
+    g.f |= extra;
+    games.set(it.appid, g);
+    return true;
+  };
+  const setDetail = (it) => detail.set(it.appid, JSON.stringify(parseDetail(it, detailOpt)));
+  // 抓一個地區。full＝連沒特價的一起；回傳是否成功
+  const nameKey = { english: 'en', japanese: 'ja', schinese: 'sc' };
+  async function fetchRegion(c, { full, data, onItem }) {
+    const rg = regions.get(c.cc);
+    const st = (meta.region[c.cc] ||= {});
+    const fresh = [];
+    let bad = '';
+    const key = nameKey[c.lang];
+    const r = await crawl(http, {
+      ...crawlOpt, cc: c.cc, lang: c.lang || 'english', discounted: !full, data, expired,
+      lines: data === DATA_FULL ? 3 : 4,
+      onItem: (it) => {
+        const price = parsePrice(it);
+        if (price && price.p > 0 && !c.sign.test(price.text)) bad ||= price.text;
+        fresh.push([it.appid, price]);
+        if (key && it.name) names[key].set(it.appid, String(it.name).trim());
+        if (onItem) onItem(it);
+      },
+    });
+    if (!r.ok) return { ...r, why: '連不上' };
+    if (bad) return { ...r, ok: false, why: `幣別跟預期的不一樣（${bad}）` };
+    for (const [id, price] of fresh) if (price) rg.put(id, price, today);
+    // 這次沒出現的：特價結束、下架，或只是剛好漏掉
+    let doubt = [];
+    if (full && r.complete) {
+      const gone = rg.prune(new Set(fresh.filter((x) => x[1]).map((x) => x[0])));
+      st.full = today;
+      if (gone) log(`  ${c.name}：${num(gone)} 款已下架或買不到`);
+    } else doubt = rg.sweep(r.seen, nowSec, r.complete);
+    if (doubt.length) {
+      const check = doubt.slice(0, c.cc === HOME ? lim('ITEM_LOOKUPS') : Math.floor(lim('ITEM_LOOKUPS') / 10));
+      const answered = new Set();
+      await getItems(http, { cc: c.cc, lang: c.lang || 'english', ids: check, data: DATA_PRICE, expired, onItem: (it) => {
+        answered.add(it.appid);
+        const price = parsePrice(it);
+        if (price) rg.put(it.appid, price, today);
+        else rg.map.delete(it.appid);
+      } });
+      // 查不到的就當作特價已經結束
+      for (const id of doubt) if (!answered.has(id) && rg.map.has(id)) rg.endSale(rg.map.get(id));
+    }
+    rg.first = false;
+    st.at = now.toISOString();
+    delete st.stale;
+    const n = [...rg.map.values()].filter((v) => onSale(v, nowSec)).length;
+    log(`  ${c.name} ${c.cc}：${full ? '全部' : '特價'} ${num(r.got)}／${num(r.total)}${r.failed ? `（${r.failed} 頁沒抓到）` : ''}，特價中 ${num(n)} 款`);
+    return r;
+  }
+
+  const home = countries.find((c) => c.cc === HOME);
+  const homeFull = !games.size || !detail.size || today - (meta.region[HOME]?.full ?? -99) >= lim('FULL_DAYS');
+  log(`── 台灣區（${homeFull ? '全部遊戲＋詳細資料' : '只抓特價中的'}）──`);
+  const touched = new Set();
+  const hr = await fetchRegion(home, {
+    full: homeFull, data: homeFull ? DATA_FULL : DATA_BASE,
+    onItem: (it) => {
+      if (!setBase(it)) return;
+      touched.add(it.appid);
+      if (homeFull) setDetail(it);
+    },
+  });
+  if (!hr.ok) throw new Error(`台灣區抓取失敗：${hr.why}`);
+  if (hr.got < hr.total * 0.5) throw new Error(`台灣區只抓到 ${hr.got}／${hr.total} 款，這次先不更新`);
+  if (homeFull && hr.complete) {
+    // 已經下架的（而且別的地區也沒有）從名單移除
+    for (const [id, g] of games) if (!touched.has(id) && !(g.f & F.NOTW)) (games.delete(id), detail.delete(id));
+  }
+
+  // 熱銷排行（清單的預設排序）
+  const rankSale = new Map();
+  const rankAll = new Map();
+  (await topIds(http, { cc: HOME, pages: lim('RANK_PAGES'), size: lim('PAGE_SIZE'), discounted: true, ...(sleep ? { sleep } : {}) })).forEach((id, k) => rankSale.set(id, k));
+  (await topIds(http, { cc: HOME, pages: 3, size: lim('PAGE_SIZE'), ...(sleep ? { sleep } : {}) })).forEach((id, k) => rankAll.set(id, k));
+  if (!rankSale.size) warn('熱銷排行這次沒抓到，清單改用評論數排序');
+
+  // ── 3. 其他地區 ──
+  log('── 其他地區 ──');
+  const others = countries.filter((c) => c.cc !== HOME);
+  // 輪流把沒特價的定價也更新一遍：最久沒更新的先，同樣久的話美國（英文名）與日本（日文名）優先
+  const prefer = (c) => (c.cc === 'US' ? 0 : c.cc === 'JP' ? 1 : c.cc === 'CN' ? 2 : 3);
+  const fullSet = new Set([...others].sort((a, b) => (meta.region[a.cc]?.full ?? 0) - (meta.region[b.cc]?.full ?? 0) || prefer(a) - prefer(b)).slice(0, lim('FULL_PER_RUN')).map((c) => c.cc));
+  const stuck = [];
+  for (const c of others) {
+    const r = expired() ? { ok: false, why: '這次時間不夠' } : await fetchRegion(c, { full: fullSet.has(c.cc), data: DATA_PRICE });
+    if (r.ok) continue;
+    stuck.push(c.name);
+    (meta.region[c.cc] ||= {}).stale = 1;
+    log(`  ${c.name} ${c.cc}：${r.why}，沿用上次的資料`);
+  }
+  if (stuck.length) warn(`這次沒更新到：${stuck.join('、')}（沿用上次的價格）`);
+
+  // ── 4. 補資料：台灣沒賣、但別區在特價的遊戲；以及還沒有詳細資料的新遊戲 ──
+  let left = lim('ITEM_LOOKUPS');
+  const unknown = new Map(); // 地區 → 編號
+  const asked = new Set();
+  for (const c of others) {
+    for (const [id, v] of regions.get(c.cc).map) {
+      if (games.has(id) || asked.has(id) || !onSale(v, nowSec)) continue;
+      asked.add(id);
+      if (!unknown.has(c.cc)) unknown.set(c.cc, []);
+      unknown.get(c.cc).push(id);
+    }
+  }
+  let added = 0;
+  for (const [cc, ids] of unknown) {
+    const part = ids.slice(0, Math.max(0, left));
+    left -= part.length;
+    if (part.length) await getItems(http, { cc, lang: 'tchinese', ids: part, data: DATA_FULL, expired, onItem: (it) => { if (setBase(it, F.NOTW)) { setDetail(it); added++; } } });
+  }
+  const noDetail = [...games.keys()].filter((id) => !detail.has(id)).sort((a, b) => games.get(b).r - games.get(a).r).slice(0, Math.max(0, left));
+  if (noDetail.length) await getItems(http, { cc: HOME, lang: 'tchinese', ids: noDetail, data: DATA_FULL, expired, onItem: (it) => { if (it.basic_info) setDetail(it); } });
+  if (added || noDetail.length) log(`補資料：台灣區沒賣的 ${num(added)} 款、新遊戲的詳細資料 ${num(noDetail.length)} 款`);
+
+  const tagNames = (await getTagNames(http)) || (await readJson(K('tags.json'), null));
+  if (!tagNames) warn('標籤的中文名稱這次沒抓到');
+
+  // ── 5. 產生網頁資料 ──
+  meta.notes = notes;
+  const site = await buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim });
+  log(`── 完成 ── 遊戲 ${num(site.games)} 款（有詳細資料 ${num(site.withInfo)}），特價清單 熱門 ${num(site.on[0] + site.on[1])}＋其餘 ${num(site.on[2])}`);
+
+  // ── 6. 存檔，下次接著用 ──
+  const { notes: _n, sinceDay: _d, ...keep } = meta;
+  await writeJson(S('meta.json'), keep);
+  await writeJson(S(`low-${HOME}.json`), regions.get(HOME).dumpLows());
+  await writeJson(K('base.json'), [...games].map(([id, g]) => ({ id, ...g })));
+  await writeJson(K('names.json'), Object.fromEntries(Object.entries(names).map(([k, m]) => [k, Object.fromEntries(m)])));
+  if (tagNames) await writeJson(K('tags.json'), tagNames);
+  for (const c of countries) if (regions.get(c.cc).map.size) await writeJson(K(`price-${c.cc}.json`), regions.get(c.cc).dump());
+  await fs.mkdir(cacheDir, { recursive: true });
+  const fh = await fs.open(K('detail.txt'), 'w');
+  let buf = [];
+  for (const [id, d] of detail) {
+    buf.push(`${id}\t${d}\n`);
+    if (buf.length >= 5000) {
+      await fh.write(buf.join(''));
+      buf = [];
+    }
+  }
+  await fh.write(buf.join(''));
+  await fh.close();
+  return site;
+}
+
+// 摘要：給 GitHub Actions 的結果頁看
+function summary(site, http) {
+  const rows = site.countries.map((c) => `| ${c.name} ${c.cc} | ${c.ok ? num(c.n) : '—'} | ${c.ok ? num(c.all) : '—'} | ${c.ok ? (c.stale ? '沿用上次' : '已更新') : '沒有資料'} |`);
+  const hosts = Object.entries(http.stats).map(([h, s]) => `- ${h}：成功 ${s.ok}、失敗 ${s.fail}、重試 ${s.retry}、被擋 ${s.blocks}`);
+  return ['## Steam 特價更新結果', '', `遊戲 ${num(site.games)} 款，匯率日期 ${site.ratesDate}`, '', '| 地區 | 特價（熱門） | 特價（全部） | 狀態 |', '|---|---:|---:|---|', ...rows, '', ...hosts, '', ...site.notes.map((n) => `- ⚠ ${n}`)].join('\n');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const root = path.join(HERE, '..');
+  const http = createHttp({ userAgent: USER_AGENT, hosts: structuredClone(HOST_LIMITS), timeoutMs: 90000, log: (m) => console.log('  · ' + m) });
+  run({ http, stateDir: path.join(root, 'state'), cacheDir: path.join(root, 'cache'), outDir: path.join(root, 'site', 'data') })
+    .then(async (site) => {
+      const text = summary(site, http);
+      console.log('\n' + text);
+      if (process.env.GITHUB_STEP_SUMMARY) await fs.appendFile(process.env.GITHUB_STEP_SUMMARY, text + '\n');
+    })
+    .catch((e) => {
+      console.error('✗ ' + (e && e.stack ? e.stack : e));
+      process.exit(1);
+    });
+}

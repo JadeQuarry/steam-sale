@@ -1,0 +1,213 @@
+// 把整理好的資料寫成網頁要讀的檔。
+//
+// 特價的遊戲在大特賣時有七萬多款，全部放一個檔手機會很吃力，所以：
+//   on/0、on/1、on/2      特價中遊戲的基本資料（名稱、好評率、封面…），所有地區共用。0＝最熱門的一小批，1＝其餘熱門的，2＝評論很少的
+//   sale/地區-0、-1、-2   各地區的特價價格，順序跟上面對應，所以只要記「第幾款」
+//   search/a、search/b    搜尋用的所有遊戲（a＝熱門，b＝其餘）
+//   cmp/0…1023            一款遊戲在各地區的價格（點進遊戲或看收藏時才讀其中一個檔）
+//   info/0…1023           一款遊戲的介紹、語言、截圖
+import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { onSale, P, O, C, E, LOW, LD, SD } from './prices.mjs';
+import { shardOf } from './pack.mjs';
+import { F } from './steam.mjs';
+import { HOME } from './config.mjs';
+
+// 簡體字 → 繁體字（一字對一字，只用在搜尋的別名）
+const S2T = new Map();
+{
+  const t = [...readFileSync(new URL('./s2t.txt', import.meta.url), 'utf8').trim()];
+  for (let i = 0; i + 1 < t.length; i += 2) S2T.set(t[i], t[i + 1]);
+}
+export const toTrad = (s) => [...String(s || '')].map((ch) => S2T.get(ch) || ch).join('');
+const T2S = new Map([...S2T].map(([a, b]) => [b, a]));
+const toSimp = (s) => [...s].map((ch) => T2S.get(ch) || ch).join('');
+
+const norm = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s\-–—:：・·!！?？'’"“”()（）~～™®©]+/g, '');
+const delta = (list) => list.map((x, k) => x - (k ? list[k - 1] : 0));
+
+// 台灣慣用譯名（scripts/aliases.txt）：[要比對的英文詞, 是否要整個名稱都一樣, 中文名]
+const words = (s) => ` ${String(s || '').normalize('NFKC').toLowerCase().replace(/['’.™®©]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+const LOCAL = readFileSync(new URL('../aliases.txt', import.meta.url), 'utf8').split('\n')
+  .map((x) => x.match(/^(\^?)([^#=][^=]*?)\s*=\s*(.+?)\s*$/)).filter(Boolean).map((m) => [words(m[2]), !!m[1], m[3]]);
+const localNames = (name, en) => {
+  const w = [words(name), words(en)];
+  return LOCAL.filter(([k, whole]) => w.some((x) => (whole ? x === k : x.includes(k)))).map((x) => x[2]);
+};
+
+// 別名：台灣慣用譯名、簡體名（轉成繁體）、日文名，只留搜尋時幫得上忙的
+export function aliasOf(name, en, ja, sc) {
+  const have = [norm(name), norm(en)];
+  const out = [];
+  for (const a of [...localNames(name, en), toTrad(sc), ja]) {
+    const k = norm(a);
+    if (!k || !/[\u3040-\u30ff\u3400-\u9fff]/.test(k) || have.some((x) => toSimp(x).includes(toSimp(k)))) continue; // 用簡體比，免得「征／徵」這類一對多的字被當成不同
+    have.push(k);
+    out.push(a);
+  }
+  return out.join('｜');
+}
+
+export async function buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim }) {
+  const SHARDS = lim('SHARDS');
+  await fs.rm(outDir, { recursive: true, force: true });
+  for (const d of ['on', 'sale', 'search', 'cmp', 'info']) await fs.mkdir(path.join(outDir, d), { recursive: true });
+  const write = (f, data) => fs.writeFile(path.join(outDir, f), JSON.stringify(data));
+
+  // ── 排名與「熱門」──
+  const rank = (id) => rankSale.get(id) ?? rankAll.get(id);
+  const isHot = (id, g) => g.r >= lim('HOT_REVIEWS') || (rankAll.get(id) ?? 1e9) < lim('HOT_RANK') || (rankSale.get(id) ?? 1e9) < lim('HOT_RANK');
+  // 熱銷排行有名次的照名次，其餘照評論數
+  const byHot = (a, b) => {
+    const ra = rank(a) ?? 1e9;
+    const rb = rank(b) ?? 1e9;
+    return ra - rb || games.get(b).r - games.get(a).r || a - b;
+  };
+  const enOf = (id, g) => {
+    const e = names.en.get(id) || '';
+    return e && e !== g.n ? e : '';
+  };
+  const aliasFor = (id, g) => aliasOf(g.n, enOf(id, g), names.ja.get(id), names.sc.get(id));
+
+  // ── 特價清單 ──
+  const live = countries.filter((c) => regions.get(c.cc) && regions.get(c.cc).map.size > 0);
+  const saleIds = new Set();
+  for (const c of live) for (const [id, v] of regions.get(c.cc).map) if (onSale(v, nowSec) && games.has(id)) saleIds.add(id);
+  const sorted = [...saleIds].sort(byHot);
+  const hot = sorted.filter((id) => isHot(id, games.get(id)));
+  const cold = sorted.filter((id) => !isHot(id, games.get(id)));
+  const parts = [hot.slice(0, lim('FIRST_CHUNK')), hot.slice(lim('FIRST_CHUNK')), cold];
+  for (let k = 0; k < parts.length; k++) {
+    const ids = parts[k];
+    const gs = ids.map((id) => games.get(id));
+    const alias = {};
+    ids.forEach((id, j) => {
+      const a = aliasFor(id, gs[j]);
+      if (a) alias[j] = a;
+    });
+    await write(`on/${k}.json`, {
+      id: ids, n: gs.map((g) => g.n), e: ids.map((id, j) => enOf(id, gs[j]) || 0), a: alias,
+      r: gs.map((g) => g.r), q: gs.map((g) => g.q), f: gs.map((g) => g.f), d: gs.map((g) => g.d), i: gs.map((g) => g.i),
+    });
+  }
+
+  const histOk = today - meta.sinceDay >= lim('HISTORY_MIN_DAYS');
+  const outCountries = [];
+  for (const c of countries) {
+    const rg = regions.get(c.cc);
+    const st = (meta.region || {})[c.cc] || {};
+    if (!rg || !rg.map.size) {
+      outCountries.push({ cc: c.cc, name: c.name, cur: c.cur, ok: false, n: 0, all: 0 });
+      continue;
+    }
+    // 全部都是整數的貨幣（台幣、日圓…）存檔時去掉尾巴兩個 0
+    let div = 100;
+    for (const v of rg.map.values()) {
+      if (v[P] % 100 || v[O] % 100) {
+        div = 1;
+        break;
+      }
+    }
+    const count = [];
+    for (let k = 0; k < parts.length; k++) {
+      const x = [], s = [], o = [], pc = [], t = [], g = [], low = [];
+      const ends = new Map();
+      parts[k].forEach((id, j) => {
+        const v = rg.map.get(id);
+        if (!onSale(v, nowSec)) return;
+        if (histOk && v[P] <= v[LOW]) low.push(x.length);
+        x.push(j);
+        s.push(v[P] / div);
+        o.push(v[O] / div);
+        pc.push(v[C]);
+        if (!ends.has(v[E])) ends.set(v[E], ends.size);
+        t.push(ends.get(v[E]));
+        g.push(v[SD]);
+      });
+      count.push(x.length);
+      await write(`sale/${c.cc}-${k}.json`, { x: delta(x), s, o, c: pc, E: [...ends.keys()], t, ...(g.some(Boolean) ? { g } : {}), l: low });
+    }
+    outCountries.push({ cc: c.cc, name: c.name, cur: c.cur, ok: true, div: 100 / div, n: count[0] + count[1], all: count[0] + count[1] + count[2], at: st.at || '', ...(st.stale ? { stale: 1 } : {}) });
+  }
+
+  // ── 搜尋用的清單（含台灣區現在的價格）──
+  const homeMap = regions.get(HOME) ? regions.get(HOME).map : new Map();
+  const known = [...games.keys()].filter((id) => live.some((c) => regions.get(c.cc).map.has(id))).sort(byHot);
+  const sets = { a: known.filter((id) => isHot(id, games.get(id))), b: known.filter((id) => !isHot(id, games.get(id))) };
+  for (const [k, ids] of Object.entries(sets)) {
+    const gs = ids.map((id) => games.get(id));
+    const alias = {};
+    ids.forEach((id, j) => {
+      const a = aliasFor(id, gs[j]);
+      if (a) alias[j] = a;
+    });
+    const hv = ids.map((id) => homeMap.get(id));
+    await write(`search/${k}.json`, {
+      id: ids, n: gs.map((g) => g.n), e: ids.map((id, j) => enOf(id, gs[j]) || 0), a: alias,
+      r: gs.map((g) => g.r), q: gs.map((g) => g.q), f: gs.map((g) => g.f),
+      s: hv.map((v) => (v ? (onSale(v, nowSec) ? v[P] : v[O]) / 100 : -1)), o: hv.map((v) => (onSale(v, nowSec) ? v[O] / 100 : 0)), c: hv.map((v) => (onSale(v, nowSec) ? v[C] : 0)), t: hv.map((v) => (onSale(v, nowSec) ? v[E] : 0)),
+    });
+  }
+
+  // ── 各地區比價與詳細資料：分成很多小檔 ──
+  const divs = outCountries.map((c) => (c.ok ? 100 / c.div : 100));
+  const maps = countries.map((c) => (regions.get(c.cc) ? regions.get(c.cc).map : new Map()));
+  const cmp = Array.from({ length: SHARDS }, () => ({ E: new Map(), G: {} }));
+  const info = Array.from({ length: SHARDS }, () => []);
+  let withInfo = 0;
+  for (const id of known) {
+    const g = games.get(id);
+    const n = shardOf(id, SHARDS);
+    const sh = cmp[n];
+    const p = maps.map((m, k) => {
+      const v = m.get(id);
+      if (!v) return 0;
+      if (!onSale(v, nowSec)) return [v[O] / divs[k]];
+      if (!sh.E.has(v[E])) sh.E.set(v[E], sh.E.size);
+      return [v[P] / divs[k], v[O] / divs[k], v[C], sh.E.get(v[E])];
+    });
+    while (p.length && !p[p.length - 1]) p.pop();
+    const hv = homeMap.get(id);
+    const row = { n: g.n, r: g.r, q: g.q, f: g.f, d: g.d, i: g.i, h: g.h, p };
+    const e = enOf(id, g);
+    if (e) row.e = e;
+    if (g.lr) row.l = [g.lr, g.lq];
+    if (hv) row.w = [hv[LOW] / 100, hv[LD]];
+    sh.G[id] = row;
+    const d = detail.get(id);
+    if (d) {
+      info[n].push(`"${id}":${d}`);
+      withInfo++;
+    }
+  }
+  for (let n = 0; n < SHARDS; n++) {
+    await write(`cmp/${n}.json`, { E: [...cmp[n].E.keys()], G: cmp[n].G });
+    await fs.writeFile(path.join(outDir, `info/${n}.json`), `{${info[n].join(',')}}`);
+  }
+  if (tagNames) await write('tags.json', tagNames);
+
+  // 大特賣：多數特價在同一個時間結束時，在清單上方提醒
+  let bulk = null;
+  {
+    const ends = new Map();
+    let n = 0;
+    for (const v of homeMap.values()) {
+      if (!onSale(v, nowSec)) continue;
+      n++;
+      if (v[E]) ends.set(v[E], (ends.get(v[E]) || 0) + 1);
+    }
+    const top = [...ends].sort((a, b) => b[1] - a[1])[0];
+    if (top && n >= lim('BULK_MIN') && top[1] >= n / 2) bulk = { end: top[0], n: top[1] };
+  }
+
+  const out = {
+    v: 1, updated: new Date(nowSec * 1000).toISOString(), since: meta.since, histMinDays: lim('HISTORY_MIN_DAYS'), histOk,
+    rates: meta.rates, ratesDate: meta.ratesDate, countries: outCountries, home: HOME, shards: SHARDS,
+    hotReviews: lim('HOT_REVIEWS'), on: parts.map((x) => x.length), search: { a: sets.a.length, b: sets.b.length },
+    games: known.length, withInfo, bulk, notes: meta.notes || [],
+  };
+  await write('meta.json', out);
+  return out;
+}
+export { F, norm };

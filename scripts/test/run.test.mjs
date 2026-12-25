@@ -1,0 +1,235 @@
+// 自動測試：用假的 Steam 跑完整流程，不會連網。 執行：npm test
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createHttp } from '../lib/http.mjs';
+import { run } from '../fetch.mjs';
+import { packAsset, unpackAsset, packShot, unpackShot, packTrailer, unpackTrailer, shardOf } from '../lib/pack.mjs';
+import { parseBase, parsePrice, F } from '../lib/steam.mjs';
+import { aliasOf } from '../lib/build.mjs';
+import { MockSteam, MOCK_COUNTRIES, game } from './mock.mjs';
+
+const NOW = new Date('2026-12-25T06:00:00Z');
+const END = Date.parse('2027-01-04T18:00:00Z') / 1000;
+const DAY = 86400000;
+const H = 'fdb432c9d52dc567f36ccfe51a859c8295edaff7';
+
+async function setup(games, env = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'steam-'));
+  const steam = new MockSteam(games);
+  const go = async (now = NOW, extra = {}) => {
+    const lines = [];
+    const http = createHttp({ fetchImpl: steam.fetch, sleep: async () => {}, hosts: {}, defaults: { concurrency: 4, gapMs: 0 }, retries: 1 });
+    const site = await run({ http, stateDir: path.join(dir, 'state'), cacheDir: path.join(dir, 'cache'), outDir: path.join(dir, 'data'), now, log: (m) => lines.push(m), sleep: async () => {}, countries: MOCK_COUNTRIES, env: { PAGE_SIZE: 5, PAGE_STEP: 4, SHARDS: 4, FIRST_CHUNK: 3, HOT_RANK: 1, RANK_PAGES: 2, ...env, ...extra } });
+    return { site, lines };
+  };
+  const read = async (f) => JSON.parse(await fs.readFile(path.join(dir, 'data', f), 'utf8'));
+  // 照網頁的方式把某地區的特價清單解開
+  const sale = async (cc) => {
+    const out = [];
+    for (let k = 0; k < 3; k++) {
+      const on = await read(`on/${k}.json`);
+      const s = await read(`sale/${cc}-${k}.json`);
+      let j = 0;
+      s.x.forEach((d, i) => {
+        j += d;
+        out.push({ id: on.id[j], name: on.n[j], en: on.e[j], alias: on.a[j], price: s.s[i], orig: s.o[i], pct: s.c[i], end: s.E[s.t[i]], start: s.g ? s.g[i] : 0, low: s.l.includes(i), part: k, f: on.f[j] });
+      });
+    }
+    return out;
+  };
+  const one = async (id) => {
+    const c = await read(`cmp/${shardOf(id, 4)}.json`);
+    const g = c.G[id];
+    return g && { ...g, price: Object.fromEntries(g.p.map((p, k) => [MOCK_COUNTRIES[k].cc, p && { now: p[0], orig: p[1], pct: p[2], end: c.E[p[3]] }]).filter((x) => x[1])) };
+  };
+  return { dir, steam, go, read, sale, one };
+}
+// 十二款遊戲：1～8 特價中（評論由多到少），9、10 沒特價，11 台灣沒賣，12 只有日本特價
+const world = () => [
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((k) => game(k * 10, { reviews: 9000 - k * 1000 || 5, zh: `中文名${k}`, en: `Title ${k}`, price: { TW: [1000, 500, END], JP: [4000, 2000, END], US: [30, 14.99, END], HK: [200, 100, END] } })),
+  game(90, { price: { TW: [300, null], JP: [1000, null], US: [10, null] } }),
+  game(100, { price: { TW: [700, null], US: [20, null] } }),
+  game(110, { zh: '別區限定', noTW: true, price: { US: [50, 25, END] } }),
+  game(120, { price: { TW: [900, null], JP: [3000, 1500, END] } }),
+];
+
+test('長網址縮短後可以完整還原', () => {
+  for (const p of [`${H}/capsule_231x87.jpg`, `${H}/capsule_231x87_tchinese.jpg`, 'capsule_231x87.jpg', 'capsule_231x87_tchinese.jpg', `${H}/capsule_231x87_alt_assets_21.jpg`, `${H}/capsule_231x87_alt_assets_3_tchinese.jpg`, 'odd/name_here.jpg']) {
+    assert.equal(unpackAsset(packAsset(p + '?t=123', 'capsule_231x87'), 'capsule_231x87'), p);
+  }
+  for (const p of [`steam/apps/10/${H}/ss_${H}`, `steam/apps/10/ss_${H}`, 'steam/apps/10/0000002574']) assert.equal(unpackShot(packShot(p + '.jpg?t=5', 10), 10), p);
+  const t = { adaptive_trailers: [{ encoding: 'dash_av1', cdn_path: 'x' }, { encoding: 'hls_h264', cdn_path: `10/55/${H}/1700/hls_264_master.m3u8` }], screenshot_medium: `257/${H}/movie_600x337.jpg` };
+  assert.deepEqual(unpackTrailer(packTrailer(t, 10), 10), { hls: `10/55/${H}/1700/hls_264_master.m3u8`, clip: `10/55/${H}/1700/microtrailer.mp4`, poster: `257/${H}/movie_600x337.jpg` });
+  assert.equal(unpackTrailer(packTrailer({ ...t, screenshot_medium: '256/movie.293x165.jpg' }, 10), 10).poster, '256/movie.293x165.jpg');
+  assert.equal(packTrailer(t, 11), null, '不是這款遊戲的影片不收');
+});
+
+test('網頁端的還原規則跟存檔端一致', async () => {
+  await import('../../site/assets.js');
+  const W = globalThis.SSSteam;
+  for (const p of [`${H}/capsule_231x87.jpg`, 'capsule_231x87_tchinese.jpg', `${H}/capsule_231x87_alt_assets_3_tchinese.jpg`, 'odd/name.jpg']) assert.equal(W.asset(packAsset(p, 'capsule_231x87'), 'capsule_231x87'), p);
+  for (const p of [`steam/apps/10/${H}/ss_${H}`, `steam/apps/10/ss_${H}`, 'steam/apps/10/0000002574']) assert.equal(W.shot(10, packShot(p + '.jpg', 10)), p);
+  const t = { adaptive_trailers: [{ encoding: 'hls_h264', cdn_path: `10/55/${H}/1700/hls_264_master.m3u8` }], screenshot_medium: `257/${H}/movie_600x337.jpg` };
+  const a = unpackTrailer(packTrailer(t, 10), 10);
+  const b = W.trailer(10, packTrailer(t, 10));
+  for (const k of ['hls', 'clip', 'poster']) assert.ok(b[k].endsWith(a[k]), k);
+  assert.deepEqual(W.F, F);
+  for (const id of [10, 1245620, 5763221]) assert.equal(W.shardOf(id, 1024), shardOf(id, 1024));
+  assert.deepEqual([[95, 500], [95, 499], [80, 50], [80, 49], [70, 10], [69, 10], [39, 10], [19, 500], [19, 50], [19, 10], [99, 9]].map(([q, n]) => W.rating(q, n).text), ['壓倒性好評', '極度好評', '極度好評', '好評', '大多好評', '褒貶不一', '大多負評', '壓倒性負評', '極度負評', '負評', '評論不足 10 則']);
+});
+
+test('價格：放大 100 倍的整數、多個折扣取最早到期、買不到回傳 null', () => {
+  const it = { best_purchase_option: { final_price_in_cents: '116300', original_price_in_cents: '179000', discount_pct: 35, formatted_final_price: 'NT$ 1,163.00', active_discounts: [{ discount_end_date: 200 }, { discount_end_date: 100 }] } };
+  assert.deepEqual(parsePrice(it), { p: 116300, o: 179000, c: 35, e: 100, text: 'NT$ 1,163.00' });
+  assert.deepEqual(parsePrice({ best_purchase_option: { final_price_in_cents: '4899', formatted_final_price: '$48.99' } }), { p: 4899, o: 4899, c: 0, e: 0, text: '$48.99' });
+  assert.equal(parsePrice({}), null);
+});
+
+test('標示：繁中／簡中／語音、Steam Deck、派對、成人向', () => {
+  const f = (o) => parseBase(new MockSteam([]).item(game(10, o), { country_code: 'TW', language: 'tchinese' }, { include_reviews: true })).f;
+  assert.equal(f({ langs: [0, 7], audio: [7] }) & 7, F.TC | F.VOICE);
+  assert.equal(f({ langs: [0, 6] }) & 7, F.SC);
+  assert.equal((f({ deck: 2 }) >> 3) & 3, 2);
+  assert.ok(f({ tags: [19, 7178] }) & F.PARTY);
+  assert.ok(!(f({ tags: [19, 21] }) & F.PARTY));
+  assert.ok(f({ desc: [1, 3, 4, 5] }) & F.ADULT, 'Steam 標示成人限定');
+  assert.ok(!(f({ desc: [1, 2, 5] }) & F.ADULT), '一般限制級遊戲（例如俠盜獵車手）不算成人向');
+  assert.ok(f({ desc: [1, 5], zh: 'Hentai Puzzle' }) & F.ADULT, '只標部分裸露時再看名稱');
+  assert.ok(!(f({ desc: [], zh: 'Hentai Puzzle' }) & F.ADULT));
+});
+
+test('別名：只留搜尋時幫得上忙的', () => {
+  assert.equal(aliasOf('Stardew Valley', '', 'Stardew Valley', '星露谷物语'), '星露谷物語', '簡體名會轉成繁體');
+  assert.equal(aliasOf('艾爾登法環', 'ELDEN RING', 'ELDEN RING', '艾尔登法环'), '');
+  assert.equal(aliasOf('遠征公會', 'Guild', '', '远征公会'), '', '一對多的字（征／徵）不會變成多餘的別名');
+  assert.equal(aliasOf('惡靈古堡', 'Resident Evil', 'バイオハザード', '生化危机'), '生化危機｜バイオハザード');
+});
+
+test('台灣慣用譯名：系列名比對整個詞，普通單字要整個名稱一樣', () => {
+  assert.equal(aliasOf('Resident Evil 4', '', '', ''), '惡靈古堡');
+  assert.equal(aliasOf("Tom Clancy's Rainbow Six® Siege X", '', '', ''), '虹彩六號');
+  assert.equal(aliasOf('Portal 2', '', '', ''), '傳送門');
+  assert.equal(aliasOf('Portal Knights', '', '', ''), '', '不是傳送門系列');
+  assert.equal(aliasOf('Annoying Cat', '', '', ''), '', '只是開頭字母一樣');
+  assert.equal(aliasOf('艾爾登法環', 'ELDEN RING', '', ''), '', '名稱裡已經有的不重複');
+});
+
+test('第一次執行：全部遊戲都進來，特價清單、比價、搜尋、詳細資料都正確', async () => {
+  const { go, sale, one, read } = await setup(world());
+  const { site } = await go();
+  assert.deepEqual(site.countries.map((c) => [c.cc, c.ok, c.all]), [['TW', true, 8], ['JP', true, 9], ['US', true, 9], ['HK', true, 8]]);
+  const tw = await sale('TW');
+  assert.equal(tw.length, 8);
+  assert.deepEqual(tw.slice(0, 3).map((x) => x.id), [10, 20, 30], '依熱銷排行（這裡等於評論數）排');
+  assert.deepEqual([tw[0].name, tw[0].en, tw[0].price, tw[0].orig, tw[0].pct, tw[0].end], ['中文名1', 'Title 1', 500, 1000, 50, END]);
+  assert.equal(tw.filter((x) => x.part === 0).length, 3, '第一個檔只放最熱門的 3 款');
+  const us = await sale('US');
+  assert.equal(site.countries[2].div, 100, '美元有小數，用「分」存');
+  assert.equal(us.find((x) => x.id === 10).price, 1499);
+  const g = await one(10);
+  assert.deepEqual(Object.keys(g.price), ['TW', 'JP', 'US', 'HK']);
+  assert.deepEqual(g.price.JP, { now: 2000, orig: 4000, pct: 50, end: END });
+  assert.deepEqual(g.w, [500, Math.floor(NOW / DAY)], '追蹤以來最低價');
+  assert.deepEqual((await one(90)).price.TW, { now: 300, orig: undefined, pct: undefined, end: undefined });
+  const only = await one(110);
+  assert.equal(only.n, '別區限定');
+  assert.ok(only.f & F.NOTW, '台灣區沒賣的要標出來');
+  const s = await read('search/a.json');
+  assert.ok(s.id.includes(90) && s.s[s.id.indexOf(90)] === 300 && s.c[s.id.indexOf(10)] === 50 && s.s[s.id.indexOf(110)] === -1);
+  const info = (await read(`info/${shardOf(10, 4)}.json`))[10];
+  assert.equal(info.s, '中文名1的介紹。');
+  assert.equal(info.x.length, 2);
+  assert.equal(info.m, 1);
+  assert.equal(info.y.length, 1);
+  assert.deepEqual(info.g, [13, 'C15', '暴力']);
+  assert.equal(info.L[0], 2 ** 0 + 2 ** 7);
+});
+
+test('第二次執行只抓特價的；特價結束、漏抓、改價都處理正確', async () => {
+  const { go, sale, one, steam } = await setup(world());
+  await go();
+  steam.log.length = 0;
+  const g = steam.games;
+  g.get(10).price.TW = [1000, null]; // 特價提早結束
+  g.get(20).price.TW = [1000, 400, END]; // 再降價
+  g.get(90).price.TW = [300, 150, END]; // 新的特價
+  steam.miss.add('TW:30'); // 翻頁時剛好漏掉，其實還在特價
+  const later = new Date(+NOW + DAY);
+  await go(later);
+  const q = steam.log.filter((x) => x.cc === 'TW' && x.kind === 'query' && x.data_request);
+  assert.ok(q.length && q.every((x) => x.query.filters.price_filters.min_discount_percent === 1), '台灣區只抓特價中的');
+  const tw = new Map((await sale('TW')).map((x) => [x.id, x]));
+  assert.ok(!tw.has(10), '特價結束的不再列出');
+  assert.equal((await one(10)).price.TW.now, 1000);
+  assert.ok(tw.has(30), '漏抓的會再查一次確認，不會誤刪');
+  assert.equal(tw.get(20).price, 400);
+  assert.equal(tw.get(20).start, Math.floor(later / DAY), '改價那天算新的一波特價');
+  assert.equal(tw.get(90).start, Math.floor(later / DAY));
+  assert.equal(tw.get(40).start, 0, '第一次抓就在特價的，不知道哪天開始');
+  assert.deepEqual((await one(10)).w, [500, Math.floor(NOW / DAY)], '最低價紀錄留著');
+});
+
+test('史低：追蹤滿 14 天才標，而且要是目前的最低價', async () => {
+  const { go, sale, steam } = await setup(world());
+  await go();
+  assert.ok((await sale('TW')).every((x) => !x.low));
+  steam.games.get(20).price.TW = [1000, 700, END + 30 * 86400];
+  for (const g of steam.games.values()) for (const p of Object.values(g.price)) if (p[2]) p[2] = END + 30 * 86400;
+  await go(new Date(+NOW + 15 * DAY));
+  const tw = new Map((await sale('TW')).map((x) => [x.id, x]));
+  assert.ok(tw.get(10).low);
+  assert.ok(!tw.get(20).low, '現在 700，之前到過 500，不是史低');
+});
+
+test('某個地區連不上或幣別不對：沿用上次的價格並註明，其他地區照常', async () => {
+  const { go, sale, steam } = await setup(world());
+  await go();
+  steam.down.add('JP');
+  steam.badCurrency.add('US');
+  const { site } = await go(new Date(+NOW + DAY / 2));
+  assert.equal((await sale('JP')).length, 9);
+  assert.equal((await sale('US')).find((x) => x.id === 10).price, 1499);
+  assert.ok(site.countries.find((c) => c.cc === 'JP').stale && site.countries.find((c) => c.cc === 'US').stale);
+  assert.ok(site.notes.some((n) => n.includes('日本') && n.includes('美國')));
+});
+
+test('台灣區連不上：整個更新中止，不會把網站換成壞資料', async () => {
+  const { go, steam, dir } = await setup(world());
+  await go();
+  const before = await fs.readFile(path.join(dir, 'data', 'meta.json'), 'utf8');
+  steam.down.add('TW');
+  await assert.rejects(go(new Date(+NOW + DAY)), /台灣區抓取失敗/);
+  assert.equal(await fs.readFile(path.join(dir, 'data', 'meta.json'), 'utf8'), before);
+});
+
+test('快取不見了：自動整批重抓，台灣區的最低價紀錄不會歸零', async () => {
+  const { go, one, steam, dir } = await setup(world());
+  await go();
+  await fs.rm(path.join(dir, 'cache'), { recursive: true });
+  steam.games.get(10).price.TW = [1000, 800, END];
+  const { site } = await go(new Date(+NOW + DAY));
+  assert.equal(site.games, 12);
+  assert.equal(site.withInfo, 12);
+  assert.deepEqual((await one(10)).w, [500, Math.floor(NOW / DAY)]);
+});
+
+test('下架的遊戲在整批更新後移除；匯率連不上時沿用上次的', async () => {
+  const { go, one, steam } = await setup(world());
+  await go();
+  steam.games.delete(100);
+  steam.rates = false;
+  const { site } = await go(new Date(+NOW + 4 * DAY));
+  assert.equal(await one(100), undefined);
+  assert.equal(site.rates.USD, 32);
+  assert.ok(site.notes.some((n) => n.includes('匯率')));
+});
+
+test('時間到的特價不列出，即使資料裡還寫著在特價', async () => {
+  const { go, sale, steam } = await setup(world());
+  steam.games.get(50).price.TW = [1000, 500, Math.floor(NOW / 1000) - 60];
+  await go();
+  assert.ok(!(await sale('TW')).some((x) => x.id === 50));
+});
