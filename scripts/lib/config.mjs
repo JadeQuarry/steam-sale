@@ -2,6 +2,7 @@
 // 想增減地區，改 COUNTRIES 即可（cc 是 Steam 商店用的國家代碼）。
 
 // sign：Steam 回傳的價格文字該有的貨幣符號。對不上就代表這個地區換了幣別，程式會先不更新它，免得換算出錯。
+// tag：畫面上顯示的代碼（沒寫就用 cc）。
 // lang：順便向這個地區要哪一種語言的遊戲名稱（英文名、日文名、簡體名，搜尋時用得到）。
 export const COUNTRIES = [
   { cc: 'TW', name: '台灣', cur: 'TWD', lang: 'tchinese', sign: /NT\$/ },
@@ -17,14 +18,14 @@ export const COUNTRIES = [
   { cc: 'VN', name: '越南', cur: 'VND', sign: /₫/ },
   { cc: 'IN', name: '印度', cur: 'INR', sign: /₹/ },
   { cc: 'US', name: '美國', cur: 'USD', lang: 'english', sign: /^\$/ },
-  { cc: 'CA', name: '加拿大', cur: 'CAD', sign: /CDN\$/ },
+  { cc: 'CA', name: '加拿大', cur: 'CAD', sign: /C(DN)?\$/ },
   { cc: 'MX', name: '墨西哥', cur: 'MXN', sign: /Mex\$/ },
   { cc: 'BR', name: '巴西', cur: 'BRL', sign: /R\$/ },
   { cc: 'AR', name: '阿根廷', cur: 'USD', sign: /^\$/ }, // Steam 在阿根廷與土耳其用美元計價
   { cc: 'CL', name: '智利', cur: 'CLP', sign: /CLP\$/ },
   { cc: 'CO', name: '哥倫比亞', cur: 'COP', sign: /COL\$/ },
   { cc: 'GB', name: '英國', cur: 'GBP', sign: /£/ },
-  { cc: 'DE', name: '歐元區', cur: 'EUR', sign: /€/ },
+  { cc: 'NL', tag: 'EU', name: '歐元區', cur: 'EUR', sign: /€/ }, // 歐元國家價格相同，用荷蘭查（德國因為分級規定會少掉約九千款）
   { cc: 'PL', name: '波蘭', cur: 'PLN', sign: /zł/ },
   { cc: 'UA', name: '烏克蘭', cur: 'UAH', sign: /₴/ },
   { cc: 'KZ', name: '哈薩克', cur: 'KZT', sign: /₸/ },
@@ -33,6 +34,9 @@ export const COUNTRIES = [
   { cc: 'AU', name: '澳洲', cur: 'AUD', sign: /A\$/ },
 ];
 export const HOME = 'TW'; // 以哪一區為主：名稱、語言、好評率、詳細資料都用這一區的
+
+// 價格的記法或算法改過，舊紀錄不能再接著用時，把這個數字加 1：下次更新會清掉舊紀錄（包含最低價）從頭抓。
+export const DATA_VERSION = 2;
 
 export const URLS = {
   query: 'https://api.steampowered.com/IStoreQueryService/Query/v1/', // 依條件列出遊戲（一次最多 1000 款）
@@ -57,7 +61,7 @@ export const LIMITS = {
   PAGE_STEP: 990, // 每頁往後移幾款。刻意重疊 10 款：翻頁途中有遊戲上下架時才不會漏掉
   FETCH_MINUTES: 80, // 每次更新最多花幾分鐘抓資料，沒輪到的地區沿用上次的
   FULL_DAYS: 3, // 台灣區每隔幾天把所有遊戲（含沒特價的）連同詳細資料整批更新一次
-  FULL_PER_RUN: 2, // 其他地區每次更新輪流選幾個，把沒特價的定價也更新一遍
+  FULL_PER_RUN: 2, // 其他地區每次更新輪流選幾個，把沒特價的定價也更新一遍（第一次執行會全部抓齊）
   RANK_PAGES: 10, // 熱銷排行抓幾頁（一頁 1000 款）
   ITEM_LOOKUPS: 4000, // 每次最多逐一查幾款（新遊戲的詳細資料、確認特價是否真的結束）
   HISTORY_MIN_DAYS: 14, // 追蹤滿幾天後才顯示「史低」標籤

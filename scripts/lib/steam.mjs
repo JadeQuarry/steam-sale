@@ -7,6 +7,7 @@ import { packAsset, packShot, packTrailer } from './pack.mjs';
 // ───────── 要哪些欄位 ─────────
 // 不帶 data_request 只回編號；帶空的 {} 會有名稱與價格；其餘欄位要一項一項指定
 export const DATA_PRICE = {};
+export const DATA_OPTIONS = { include_all_purchase_options: true }; // 每一種買法：單買、豪華版、各種組合包
 export const DATA_BASE = {
   include_assets: true, include_release: true, include_platforms: true, include_reviews: true,
   include_supported_languages: true, include_tag_count: 12,
@@ -89,10 +90,10 @@ export async function topIds(http, { pages, size = 1000, sleep = wait, ...opts }
   return out;
 }
 
-// 指定編號查遊戲（一次 100 款，再多網址會太長）
-export async function getItems(http, { ids, expired = () => false, onItem, ...opts }) {
+// 指定編號查遊戲（一次最多 100 款，再多網址會太長）
+export async function getItems(http, { ids, size = 100, expired = () => false, onItem, ...opts }) {
   let failed = 0;
-  await pool(chunk(ids, 100), 3, async (part) => {
+  await pool(chunk(ids, size), 3, async (part) => {
     if (expired()) return void (failed += part.length);
     const r = await http.getJson(itemsUrl({ ...opts, ids: part }));
     const list = r.ok && r.json && r.json.response && r.json.response.store_items;
@@ -104,16 +105,34 @@ export async function getItems(http, { ids, expired = () => false, onItem, ...op
 
 // ───────── 價格 ─────────
 // Steam 不論哪一種貨幣都放大 100 倍給整數（NT$1,163 → 116300）。回傳 null 代表這個地區買不到。
-export function parsePrice(it) {
-  const b = it.best_purchase_option;
+function parseOption(b) {
   if (!b || b.final_price_in_cents === undefined) return null;
   const p = Number(b.final_price_in_cents);
   if (!Number.isFinite(p) || p < 0) return null;
-  const c = Number(b.discount_pct) || 0;
-  const o = c > 0 ? Number(b.original_price_in_cents) || p : p;
+  const cuts = (b.active_discounts || []).filter((d) => Number(d.discount_amount) > 0);
+  let c = Number(b.discount_pct) || 0;
+  let o = c > 0 ? Number(b.original_price_in_cents) || p : p;
+  if (!(c > 0) && cuts.length) {
+    // 歐盟規定：現價沒有低於近 30 天最低價時，商店不能標示成「特價」，所以折扣欄位是空的，但時間到了一樣會漲回去。
+    // 原價改用「現價＋折扣金額」算回來
+    o = p + cuts.reduce((a, d) => a + Number(d.discount_amount), 0);
+    c = Math.round((1 - p / o) * 100);
+  }
   // 同時有好幾個折扣時，最早到期的那個一結束，價格就會變
   const ends = (b.active_discounts || []).map((d) => Number(d.discount_end_date) || 0).filter((x) => x > 0);
-  return { p, o, c: c > 0 && p < o ? c : 0, e: c > 0 && ends.length ? Math.min(...ends) : 0, text: String(b.formatted_final_price || '') };
+  return { p, o: c > 0 && p < o ? o : p, c: c > 0 && p < o ? c : 0, e: c > 0 && ends.length ? Math.min(...ends) : 0, text: String(b.formatted_final_price || '') };
+}
+
+// 清單裡給的是「最划算的買法」，通常就是單買。但組合包更便宜時會變成組合包的價格，
+// 這時標上 pack，要再用 DATA_OPTIONS 查一次，由 parseSingle 取出單買的價格
+export function parsePrice(it) {
+  const price = parseOption(it.best_purchase_option);
+  return price && it.best_purchase_option.bundleid ? { ...price, pack: true } : price;
+}
+// 單買價＝第一個「不是組合包」的買法，跟 Steam 商店頁最上面那個購買按鈕一致。只跟著組合包賣的，才用組合包的價格
+export function parseSingle(it) {
+  const one = (it.purchase_options || []).find((b) => b && b.packageid && (!b.package_group || b.package_group === 'default'));
+  return parseOption(one || it.best_purchase_option);
 }
 
 // ───────── 清單要用的基本資料 ─────────

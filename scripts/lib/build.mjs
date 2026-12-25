@@ -98,7 +98,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     const rg = regions.get(c.cc);
     const st = (meta.region || {})[c.cc] || {};
     if (!rg || !rg.map.size) {
-      outCountries.push({ cc: c.cc, name: c.name, cur: c.cur, ok: false, n: 0, all: 0 });
+      outCountries.push({ cc: c.cc, ...(c.tag ? { tag: c.tag } : {}), name: c.name, cur: c.cur, ok: false, n: 0, all: 0 });
       continue;
     }
     // 全部都是整數的貨幣（台幣、日圓…）存檔時去掉尾巴兩個 0
@@ -128,7 +128,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
       count.push(x.length);
       await write(`sale/${c.cc}-${k}.json`, { x: delta(x), s, o, c: pc, E: [...ends.keys()], t, ...(g.some(Boolean) ? { g } : {}), l: low });
     }
-    outCountries.push({ cc: c.cc, name: c.name, cur: c.cur, ok: true, div: 100 / div, n: count[0] + count[1], all: count[0] + count[1] + count[2], at: st.at || '', ...(st.stale ? { stale: 1 } : {}) });
+    outCountries.push({ cc: c.cc, ...(c.tag ? { tag: c.tag } : {}), name: c.name, cur: c.cur, ok: true, div: 100 / div, n: count[0] + count[1], all: count[0] + count[1] + count[2], at: st.at || '', ...(st.stale ? { stale: 1 } : {}) });
   }
 
   // ── 搜尋用的清單（含台灣區現在的價格）──

@@ -238,7 +238,7 @@
   const lowTag = () => h('span', { class: 'tag low', title: '目前是開始追蹤以來的最低價', text: '史低' });
   function reviewLine(q, r) {
     const x = X.rating(q, r);
-    return h('span', { class: 'rate ' + x.kind }, h('b', { text: x.text }), r >= 10 ? ` ${q}%・${many(r)}則` : '');
+    return h('span', { class: 'rate ' + x.kind }, h('b', { text: x.text }), r >= 10 ? ` ${q}%・${many(r)}${r < 1e4 ? ' ' : ''}則` : '');
   }
 
   // ───────── 特價清單 ─────────
@@ -252,7 +252,7 @@
     const regions = h('div', { class: 'regions', role: 'group', 'aria-label': '選擇地區' },
       m.countries.map((c) =>
         h('button', { type: 'button', class: 'region', 'data-cc': c.cc, 'aria-pressed': String(c.cc === S.cc), disabled: !c.ok, title: c.ok ? null : '還沒有這個地區的資料', onclick: () => pickRegion(c.cc) },
-          h('span', { class: 'cc', text: c.cc }), c.name)));
+          h('span', { class: 'cc', text: c.tag || c.cc }), c.name)));
     const seg = h('div', { class: 'seg', role: 'group', 'aria-label': '列出範圍' },
       [[false, '熱門', `評論 ${m.hotReviews} 則以上，或正在熱銷的遊戲`], [true, '全部', '連評論很少的遊戲也列出來']].map(([v, label, title]) =>
         h('button', { type: 'button', title, 'aria-pressed': String(S.wide === v), onclick: (ev) => { S.wide = v; store.set('wide', v); [...ev.currentTarget.parentNode.children].forEach((b) => b.setAttribute('aria-pressed', String(b === ev.currentTarget))); updateList(true); } }, label)));
@@ -527,7 +527,7 @@
     const list = h('ol', { class: 'rows' }, g.rows.map((x, i) =>
       h('li', { class: 'row' + (x === cheapest ? ' best' : '') + (x.c.cc === m.home ? ' here' : '') },
         h('span', { class: 'rank', text: String(i + 1) }),
-        h('span', { class: 'where' }, h('span', { class: 'cc', text: x.c.cc }), x.c.name),
+        h('span', { class: 'where' }, h('span', { class: 'cc', text: x.c.tag || x.c.cc }), x.c.name),
         bigPrice(x.twd, x.c.cur === 'TWD'),
         h('span', { class: 'detail' },
           x.sale ? [h('span', null, money(x.now, x.c.cur), ' ', h('s', null, money(x.reg, x.c.cur))), h('span', { class: 'pct', text: `−${x.pct}%` }), x.end ? h('span', null, `至 ${md(x.end * 1000)}`) : null] : h('span', null, money(x.reg, x.c.cur), '（原價）')))));
@@ -684,7 +684,7 @@
         row('上市日期', g.entry.d ? ymd(g.entry.d) + (d.o && Math.abs(d.o - g.entry.d) > 1 ? `（最早 ${ymd(d.o)}）` : '') + (f & F.EARLY ? '，目前是搶先體驗版' : '') : ''),
         row('開發商', (d.v || []).join('、')),
         row('發行商', (d.p || []).join('、')),
-        row('玩家標籤', d.t ? tags : ''),
+        row('Steam 標籤', d.t ? tags : ''),
         row('遊玩人數', pick(X.PLAY_CATS).join('、')),
         row('手把', pick(X.PAD_CATS).join('、')),
         row('平台', ['Windows', f & F.MAC ? 'macOS' : '', f & F.LINUX ? 'Linux' : ''].filter(Boolean).join('、')),
@@ -966,11 +966,12 @@
         h('p', { class: 'muted' }, `更新時間 ${new Date(m.updated).toLocaleString('zh-TW', { hour12: false })}，每天凌晨與下午各更新一次。匯率日期 ${m.ratesDate || '—'}，收錄 ${int(m.games)} 款遊戲。`),
         h('table', { class: 'status' },
           h('thead', null, h('tr', null, ['地區', '熱門特價', '全部特價', '幣別'].map((t) => h('th', null, t)))),
-          h('tbody', null, m.countries.map((c) => h('tr', null, h('td', null, `${c.name} ${c.cc}`), h('td', { class: c.ok ? null : 'bad' }, c.ok ? int(c.n) : '還沒有資料'), h('td', null, c.ok ? int(c.all) : ''), h('td', null, c.stale ? `${c.cur}（上次的）` : c.cur))))),
+          h('tbody', null, m.countries.map((c) => h('tr', null, h('td', null, `${c.name} ${c.tag || c.cc}`), h('td', { class: c.ok ? null : 'bad' }, c.ok ? int(c.n) : '還沒有資料'), h('td', null, c.ok ? int(c.all) : ''), h('td', null, c.stale ? `${c.cur}（上次的）` : c.cur))))),
         m.notes.length ? h('ul', { class: 'muted' }, m.notes.map((w) => h('li', null, w))) : null),
       h('section', null, h('h2', null, '要留意的地方'),
         h('ul', null,
           h('li', null, '台幣金額是用匯率換算的參考值，沒有算海外交易手續費。台灣區是 Steam 的實際台幣定價，不用換算。'),
+          h('li', null, '價格是遊戲本身單買的價格。有時買組合包更便宜，可以到 Steam 商店頁往下找。'),
           h('li', null, '只收錄遊戲本體，沒有追加內容、軟體和免費遊戲。'),
           h('li', null, '特價開始與結束的當下，這裡可能會晚幾個小時更新。')))));
   }

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createHttp } from '../lib/http.mjs';
 import { run } from '../fetch.mjs';
 import { packAsset, unpackAsset, packShot, unpackShot, packTrailer, unpackTrailer, shardOf } from '../lib/pack.mjs';
-import { parseBase, parsePrice, F } from '../lib/steam.mjs';
+import { parseBase, parsePrice, parseSingle, F } from '../lib/steam.mjs';
 import { aliasOf } from '../lib/build.mjs';
 import { MockSteam, MOCK_COUNTRIES, game } from './mock.mjs';
 
@@ -85,7 +85,22 @@ test('價格：放大 100 倍的整數、多個折扣取最早到期、買不到
   const it = { best_purchase_option: { final_price_in_cents: '116300', original_price_in_cents: '179000', discount_pct: 35, formatted_final_price: 'NT$ 1,163.00', active_discounts: [{ discount_end_date: 200 }, { discount_end_date: 100 }] } };
   assert.deepEqual(parsePrice(it), { p: 116300, o: 179000, c: 35, e: 100, text: 'NT$ 1,163.00' });
   assert.deepEqual(parsePrice({ best_purchase_option: { final_price_in_cents: '4899', formatted_final_price: '$48.99' } }), { p: 4899, o: 4899, c: 0, e: 0, text: '$48.99' });
+  // 波蘭：法規不讓標示特價時，用折扣金額算回原價
+  assert.deepEqual(parsePrice({ best_purchase_option: { final_price_in_cents: '1849', original_price_in_cents: '1849', discount_pct: 0, price_cannot_be_displayed_as_discount: true, formatted_final_price: '18,49 zł', active_discounts: [{ discount_amount: '1850', discount_end_date: 100 }] } }), { p: 1849, o: 3699, c: 50, e: 100, text: '18,49 zł' });
   assert.equal(parsePrice({}), null);
+});
+
+test('單買價：第一個不是組合包的買法；只跟著組合包賣的才用組合包的價格', () => {
+  // 真實案例：垂死之光 2，雙遊戲組合包 176、單買 179、數位豪華版 208
+  const o = (id, p, more) => ({ ...id, final_price_in_cents: String(p * 100), formatted_final_price: `NT$ ${p}.00`, package_group: 'default', ...more });
+  const pack = o({ bundleid: 98147 }, 176, { original_price_in_cents: '176800', discount_pct: 90, active_discounts: [{ discount_amount: '161100', discount_end_date: 9 }, { discount_amount: '15700', discount_end_date: 5 }] });
+  const one = o({ packageid: 129576 }, 179, { original_price_in_cents: '179000', discount_pct: 90, active_discounts: [{ discount_amount: '161100', discount_end_date: 9 }] });
+  const it = { best_purchase_option: pack, purchase_options: [pack, one, o({ packageid: 1150220 }, 208)] };
+  assert.equal(parsePrice(it).pack, true, '最划算的買法是組合包，要標出來');
+  assert.deepEqual(parseSingle(it), { p: 17900, o: 179000, c: 90, e: 9, text: 'NT$ 179.00' });
+  assert.equal(parsePrice({ best_purchase_option: one }).pack, undefined);
+  assert.equal(parseSingle({ best_purchase_option: pack, purchase_options: [pack, o({ packageid: 7 }, 62, { package_group: 'CoDPoints' })] }).p, 17600);
+  assert.equal(parseSingle({}), null);
 });
 
 test('標示：繁中／簡中／語音、Steam Deck、派對、成人向', () => {
@@ -232,4 +247,53 @@ test('時間到的特價不列出，即使資料裡還寫著在特價', async ()
   steam.games.get(50).price.TW = [1000, 500, Math.floor(NOW / 1000) - 60];
   await go();
   assert.ok(!(await sale('TW')).some((x) => x.id === 50));
+});
+
+test('組合包比單買便宜時：列的還是遊戲本身的價格；只有組合包在特價的不算特價', async () => {
+  const w = world();
+  w[0].pack = { TW: [1700, 480, END], JP: [9000, 1900, END] }; // 10：單買 500、2000
+  w[8].pack = { TW: [900, 250, END] }; // 90：單買 300，本身沒特價
+  const { go, sale, one, steam } = await setup(w);
+  await go();
+  const tw = new Map((await sale('TW')).map((x) => [x.id, x]));
+  assert.deepEqual([tw.get(10).price, tw.get(10).orig, tw.get(10).pct], [500, 1000, 50]);
+  assert.ok(!tw.has(90));
+  const g = await one(10);
+  assert.equal(g.price.JP.now, 2000);
+  assert.deepEqual(g.w, [500, Math.floor(NOW / DAY)], '最低價也不能記成組合包的');
+  assert.equal((await one(90)).price.TW.now, 300);
+
+  // 單買價查不到時沿用上次的，不拿組合包的價格充數，也不會被當成下架
+  steam.noItems = true;
+  const { lines } = await go(new Date(+NOW + 4 * DAY));
+  assert.equal((await sale('TW')).find((x) => x.id === 10).price, 500);
+  assert.equal((await one(90)).price.TW.now, 300);
+  assert.ok(lines.some((l) => l.includes('單買價')), '紀錄裡要看得到');
+});
+
+test('第一次就把每個地區沒特價的定價也抓齊，之後才輪流更新', async () => {
+  const w = world();
+  w[8].price.HK = [80, null]; // 90 在香港也有賣，沒特價
+  const { go, one, steam } = await setup(w, { FULL_PER_RUN: 1 });
+  await go();
+  assert.deepEqual(Object.keys((await one(90)).price), ['TW', 'JP', 'US', 'HK']);
+  steam.log.length = 0;
+  await go(new Date(+NOW + DAY / 2));
+  const full = new Set(steam.log.filter((x) => x.kind === 'query' && x.data_request && !x.query.filters.price_filters.min_discount_percent).map((x) => x.cc));
+  assert.equal(full.size, 1, '第二次起每次只輪一個');
+});
+
+test('資料版本不同（算法改過）：舊紀錄不沿用，從頭開始', async () => {
+  const { go, one, steam, dir } = await setup(world());
+  await go();
+  await fs.writeFile(path.join(dir, 'state', 'version.json'), '{"v":0}');
+  await fs.writeFile(path.join(dir, 'cache', 'version.json'), '{"v":0}');
+  await fs.writeFile(path.join(dir, 'cache', 'price-XX.json'), '{}');
+  steam.games.get(10).price.TW = [1000, 800, END];
+  const later = new Date(+NOW + DAY);
+  const { site } = await go(later);
+  assert.equal(site.games, 12);
+  assert.deepEqual((await one(10)).w, [800, Math.floor(later / DAY)], '最低價從這次重新記');
+  assert.equal(site.since, '2026-12-26');
+  await assert.rejects(fs.access(path.join(dir, 'cache', 'price-XX.json')), '用不到的舊檔也清掉');
 });

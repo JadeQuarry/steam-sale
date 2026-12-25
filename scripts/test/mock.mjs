@@ -11,12 +11,13 @@ export const MOCK_COUNTRIES = [
 const H = (n) => (n.toString(16).padStart(8, '0') + 'ab12cd34ef56ab78cd90ef12ab34cd56ef789012').slice(0, 40);
 
 // 一款假遊戲。price：{ 地區: [原價, 特價或 null, 截止秒數] }（都是一般金額，不是放大 100 倍的）
+// pack：同樣的寫法，代表有個更便宜的組合包，Steam 會把它當成「最划算的買法」
 export function game(id, o = {}) {
   return {
     id, zh: o.zh || `遊戲${id}`, en: o.en || `Game ${id}`, ja: o.ja || o.en || `Game ${id}`, sc: o.sc || o.en || `Game ${id}`,
     reviews: o.reviews ?? 500, pct: o.pct ?? 90, zhReviews: o.zhReviews ?? 20, zhPct: o.zhPct ?? 80,
     langs: o.langs || [0, 7], audio: o.audio || [0], tags: o.tags || [19, 21], desc: o.desc || [], cats: o.cats || [2, 28], deck: o.deck ?? 3, hidden: !!o.hidden,
-    price: o.price || {}, rel: o.rel || 1700000000,
+    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000,
   };
 }
 
@@ -27,6 +28,7 @@ export class MockSteam {
     this.down = new Set(); // 這些地區假裝連不上
     this.miss = new Set(); // 翻清單時故意漏掉這些編號（模擬翻頁途中順序變動）
     this.badCurrency = new Set();
+    this.noItems = false; // 假裝「指定編號查遊戲」這個介面壞掉
     this.rates = true;
     this.fetch = this.fetch.bind(this);
   }
@@ -35,15 +37,21 @@ export class MockSteam {
     const name = { tchinese: g.zh, japanese: g.ja, schinese: g.sc }[ctx.language] || g.en;
     const it = { item_type: 0, id: g.id, success: 1, visible: !g.hidden, name, appid: g.id, type: 0, categories: { supported_player_categoryids: g.cats.filter((x) => x < 28), feature_categoryids: [22], controller_categoryids: g.cats.filter((x) => x === 28) } };
     if (g.desc.length) it.content_descriptorids = g.desc;
-    const p = g.price[cc];
-    if (p) {
-      const cur = this.badCurrency.has(cc) ? 'EUR' : { TW: 'TWD', JP: 'JPY', US: 'USD', HK: 'HKD' }[cc];
+    const cur = this.badCurrency.has(cc) ? 'EUR' : { TW: 'TWD', JP: 'JPY', US: 'USD', HK: 'HKD' }[cc];
+    const cents = (x) => String(Math.round(x * 100));
+    const option = (p, head) => {
       const now = p[1] ?? p[0];
-      const cents = (x) => String(Math.round(x * 100));
-      it.best_purchase_option = { packageid: g.id + 1, final_price_in_cents: cents(now), formatted_final_price: (SIGN[cur] || ((x) => `${x}€`))(now), user_can_purchase_as_gift: true };
+      const b = { ...head, final_price_in_cents: cents(now), formatted_final_price: (SIGN[cur] || ((x) => `${x}€`))(now), user_can_purchase_as_gift: true, package_group: 'default' };
       if (p[1] !== null && p[1] !== undefined) {
-        Object.assign(it.best_purchase_option, { original_price_in_cents: cents(p[0]), discount_pct: Math.round((1 - p[1] / p[0]) * 100), active_discounts: [{ discount_amount: cents(p[0] - p[1]), discount_end_date: p[2] }, { discount_amount: '1', discount_end_date: p[2] + 9999 }] });
+        Object.assign(b, { original_price_in_cents: cents(p[0]), discount_pct: Math.round((1 - p[1] / p[0]) * 100), active_discounts: [{ discount_amount: cents(p[0] - p[1]), discount_end_date: p[2] }, { discount_amount: '1', discount_end_date: p[2] + 9999 }] });
       }
+      return b;
+    };
+    if (g.price[cc]) {
+      const one = option(g.price[cc], { packageid: g.id + 1 });
+      const pack = g.pack[cc] && option(g.pack[cc], { bundleid: g.id + 2, included_game_count: 2 });
+      it.best_purchase_option = pack || one;
+      if (data.include_all_purchase_options) it.purchase_options = [...(pack ? [pack] : []), { ...one, packageid: g.id + 3, package_group: 'dlc', final_price_in_cents: '100' }, one, { ...one, packageid: g.id + 4, final_price_in_cents: cents(99999) }];
     }
     if (data.include_reviews) {
       it.reviews = g.reviews ? { summary_filtered: { review_count: g.reviews, percent_positive: g.pct }, summary_language_specific: { review_count: g.zhReviews, percent_positive: g.zhPct } } : {};
@@ -73,10 +81,11 @@ export class MockSteam {
     this.log.push({ kind: u.pathname.includes('GetItems') ? 'items' : 'query', cc, ...q });
     if (this.down.has(cc)) return new Response('no', { status: 404 });
     if (u.pathname.includes('GetItems')) {
+      if (this.noItems) return new Response('no', { status: 404 });
       return json({ response: { store_items: q.ids.map(({ appid }) => (this.games.get(appid) ? this.item(this.games.get(appid), q.context, q.data_request) : { appid, id: appid, success: 8 })).filter((x) => x.success === 1) } });
     }
     const pf = q.query.filters.price_filters;
-    let list = [...this.games.values()].filter((g) => (cc === HOME ? !g.noTW : true) && g.price[cc] !== undefined && (!pf.min_discount_percent || (g.price[cc][1] ?? null) !== null) && !this.miss.has(`${cc}:${g.id}`));
+    let list = [...this.games.values()].filter((g) => (cc === HOME ? !g.noTW : true) && g.price[cc] !== undefined && (!pf.min_discount_percent || ((g.pack[cc] || g.price[cc])[1] ?? null) !== null) && !this.miss.has(`${cc}:${g.id}`));
     list.sort(q.query.sort === 12 ? (a, b) => b.reviews - a.reviews : (a, b) => a.id - b.id);
     const total = list.length;
     list = list.slice(q.query.start, q.query.start + q.query.count);

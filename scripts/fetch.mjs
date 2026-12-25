@@ -9,10 +9,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { COUNTRIES, HOME, HOST_LIMITS, USER_AGENT, limit } from './lib/config.mjs';
+import { COUNTRIES, DATA_VERSION, HOME, HOST_LIMITS, USER_AGENT, limit } from './lib/config.mjs';
 import { createHttp } from './lib/http.mjs';
 import { getRates } from './lib/rates.mjs';
-import { crawl, topIds, getItems, getTagNames, parseBase, parseDetail, parsePrice, DATA_PRICE, DATA_BASE, DATA_FULL, F } from './lib/steam.mjs';
+import { crawl, topIds, getItems, getTagNames, parseBase, parseDetail, parsePrice, parseSingle, DATA_PRICE, DATA_OPTIONS, DATA_BASE, DATA_FULL, F } from './lib/steam.mjs';
 import { Region, onSale, P, C } from './lib/prices.mjs';
 import { buildSite } from './lib/build.mjs';
 
@@ -48,6 +48,10 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   const detailOpt = { shots: lim('MAX_SHOTS'), videos: lim('MAX_VIDEOS'), tags: lim('MAX_TAGS') };
 
   // ── 讀取上次留下的紀錄 ──
+  for (const dir of [stateDir, cacheDir]) {
+    const { v } = await readJson(path.join(dir, 'version.json'), {});
+    if (v !== DATA_VERSION) await fs.rm(dir, { recursive: true, force: true });
+  }
   const meta = await readJson(S('meta.json'), {});
   meta.since ||= now.toISOString().slice(0, 10);
   meta.sinceDay = Math.floor(Date.parse(meta.since + 'T00:00:00Z') / 86400000);
@@ -100,6 +104,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
     const rg = regions.get(c.cc);
     const st = (meta.region[c.cc] ||= {});
     const fresh = [];
+    const packs = []; // 最划算的買法是組合包的遊戲，要另外查單買的價格
     let bad = '';
     const key = nameKey[c.lang];
     const r = await crawl(http, {
@@ -108,30 +113,36 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
       onItem: (it) => {
         const price = parsePrice(it);
         if (price && price.p > 0 && !c.sign.test(price.text)) bad ||= price.text;
-        fresh.push([it.appid, price]);
+        if (price && price.pack) packs.push(it.appid);
+        else fresh.push([it.appid, price]);
         if (key && it.name) names[key].set(it.appid, String(it.name).trim());
         if (onItem) onItem(it);
       },
     });
     if (!r.ok) return { ...r, why: '連不上' };
     if (bad) return { ...r, ok: false, why: `幣別跟預期的不一樣（${bad}）` };
+    // 逐一查單買價，回傳 編號 → 價格（買不到是 null）。沒查到的不會出現在結果裡
+    const single = async (ids) => {
+      const got = new Map();
+      if (ids.length) await getItems(http, { cc: c.cc, lang: c.lang || 'english', ids, size: 50, data: DATA_OPTIONS, expired, onItem: (it) => got.set(it.appid, parseSingle(it)) });
+      return got;
+    };
+    // 沒查到單買價的就先沿用上次的，寧可晚一點更新，也不拿組合包的價格充數
+    const singles = await single(packs);
+    fresh.push(...singles);
+    if (singles.size < packs.length) log(`  ${c.name}：${num(packs.length - singles.size)} 款的單買價沒查到，先沿用上次的`);
     for (const [id, price] of fresh) if (price) rg.put(id, price, today);
     // 這次沒出現的：特價結束、下架，或只是剛好漏掉
     let doubt = [];
     if (full && r.complete) {
-      const gone = rg.prune(new Set(fresh.filter((x) => x[1]).map((x) => x[0])));
+      const gone = rg.prune(new Set([...packs, ...fresh.filter((x) => x[1]).map((x) => x[0])]));
       st.full = today;
       if (gone) log(`  ${c.name}：${num(gone)} 款已下架或買不到`);
     } else doubt = rg.sweep(r.seen, nowSec, r.complete);
     if (doubt.length) {
       const check = doubt.slice(0, c.cc === HOME ? lim('ITEM_LOOKUPS') : Math.floor(lim('ITEM_LOOKUPS') / 10));
-      const answered = new Set();
-      await getItems(http, { cc: c.cc, lang: c.lang || 'english', ids: check, data: DATA_PRICE, expired, onItem: (it) => {
-        answered.add(it.appid);
-        const price = parsePrice(it);
-        if (price) rg.put(it.appid, price, today);
-        else rg.map.delete(it.appid);
-      } });
+      const answered = await single(check);
+      for (const [id, price] of answered) price ? rg.put(id, price, today) : rg.map.delete(id);
       // 查不到的就當作特價已經結束
       for (const id of doubt) if (!answered.has(id) && rg.map.has(id)) rg.endSale(rg.map.get(id));
     }
@@ -139,7 +150,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
     st.at = now.toISOString();
     delete st.stale;
     const n = [...rg.map.values()].filter((v) => onSale(v, nowSec)).length;
-    log(`  ${c.name} ${c.cc}：${full ? '全部' : '特價'} ${num(r.got)}／${num(r.total)}${r.failed ? `（${r.failed} 頁沒抓到）` : ''}，特價中 ${num(n)} 款`);
+    log(`  ${c.name} ${c.cc}：${full ? '全部' : '特價'} ${num(r.got)}／${num(r.total)}${r.failed ? `（${r.failed} 頁沒抓到）` : ''}，特價中 ${num(n)} 款${packs.length ? `（${num(packs.length)} 款另查單買價）` : ''}`);
     return r;
   }
 
@@ -172,9 +183,12 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   // ── 3. 其他地區 ──
   log('── 其他地區 ──');
   const others = countries.filter((c) => c.cc !== HOME);
-  // 輪流把沒特價的定價也更新一遍：最久沒更新的先，同樣久的話美國（英文名）與日本（日文名）優先
+  // 沒特價的定價：還沒抓過的地區這次就抓齊，之後每次輪流更新幾個。
+  // 最久沒更新的先，同樣久的話美國（英文名）與日本（日文名）優先
   const prefer = (c) => (c.cc === 'US' ? 0 : c.cc === 'JP' ? 1 : c.cc === 'CN' ? 2 : 3);
-  const fullSet = new Set([...others].sort((a, b) => (meta.region[a.cc]?.full ?? 0) - (meta.region[b.cc]?.full ?? 0) || prefer(a) - prefer(b)).slice(0, lim('FULL_PER_RUN')).map((c) => c.cc));
+  const lastFull = (c) => meta.region[c.cc]?.full ?? 0;
+  others.sort((a, b) => lastFull(a) - lastFull(b) || prefer(a) - prefer(b));
+  const fullSet = new Set(others.filter((c, k) => k < lim('FULL_PER_RUN') || !lastFull(c)).map((c) => c.cc));
   const stuck = [];
   for (const c of others) {
     const r = expired() ? { ok: false, why: '這次時間不夠' } : await fetchRegion(c, { full: fullSet.has(c.cc), data: DATA_PRICE });
@@ -217,6 +231,8 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
 
   // ── 6. 存檔，下次接著用 ──
   const { notes: _n, sinceDay: _d, ...keep } = meta;
+  await writeJson(S('version.json'), { v: DATA_VERSION });
+  await writeJson(K('version.json'), { v: DATA_VERSION });
   await writeJson(S('meta.json'), keep);
   await writeJson(S(`low-${HOME}.json`), regions.get(HOME).dumpLows());
   await writeJson(K('base.json'), [...games].map(([id, g]) => ({ id, ...g })));

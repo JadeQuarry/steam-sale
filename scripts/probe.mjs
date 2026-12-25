@@ -4,7 +4,7 @@
 import { COUNTRIES, HOME, HOST_LIMITS, USER_AGENT } from './lib/config.mjs';
 import { createHttp } from './lib/http.mjs';
 import { getRates } from './lib/rates.mjs';
-import { queryUrl, itemsUrl, parsePrice, getTagNames, DATA_PRICE, DATA_FULL } from './lib/steam.mjs';
+import { queryUrl, itemsUrl, parsePrice, parseSingle, getTagNames, DATA_PRICE, DATA_OPTIONS, DATA_FULL } from './lib/steam.mjs';
 
 const http = createHttp({ userAgent: USER_AGENT, hosts: structuredClone(HOST_LIMITS), timeoutMs: 60000, retries: 1, log: (m) => console.log('  · ' + m) });
 let bad = 0;
@@ -27,6 +27,10 @@ for (const c of COUNTRIES) {
   const ids = (((r.ok && JSON.parse(r.text).response.store_items) || []).map((x) => x.appid)).slice(0, 100);
   const g = await http.getJson(itemsUrl({ cc: HOME, lang: 'tchinese', ids, data: DATA_PRICE }));
   line(g.ok && g.json.response.store_items.length === ids.length, '指定編號查 100 款', `HTTP ${g.status}，回 ${g.ok ? g.json.response.store_items.length : 0} 款`);
+  // 垂死之光 2 常有比單買便宜的組合包，拿來確認「單買價」取得到
+  const o = await http.getJson(itemsUrl({ cc: HOME, lang: 'tchinese', ids: [534380], data: DATA_OPTIONS }));
+  const x = o.ok && o.json.response.store_items[0];
+  line(!!(x && (x.purchase_options || []).length && parseSingle(x)), '每一種買法', x ? `「${x.name}」單買 ${(parseSingle(x) || {}).text}，共 ${(x.purchase_options || []).length} 種買法` : `HTTP ${o.status}`);
 }
 const tags = await getTagNames(http);
 line(!!tags, '標籤中文名稱', tags ? `${Object.keys(tags).length} 個` : '抓不到');
