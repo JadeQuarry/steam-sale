@@ -165,6 +165,15 @@ s { text-decoration-thickness: 1px; }
 .more { display: block; margin: 14px auto 0; padding: 10px 22px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; }
 .sentinel { height: 1px; }
 
+/* 免費分頁：最上面是限時免費，下面是一直免費的熱門遊戲 */
+.gifts { margin: 12px 12px 4px; padding: 12px; border-radius: var(--radius); background: color-mix(in srgb, var(--best) 9%, var(--surface)); border: 1px solid color-mix(in srgb, var(--best) 38%, transparent); display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.gifts h2 { font-size: 15px; font-weight: 700; color: var(--best); }
+.gifts p { font-size: 13px; color: var(--muted); }
+.gifts .list { padding: 6px 0 0; }
+.gifts .list + h2 { margin-top: 10px; }
+.gifts.none { padding: 9px 12px; background: none; border: 1px dashed var(--line); }
+.gifts.none h2 { font-size: 13px; color: var(--ink); }
+
 /* 搜尋結果、收藏 */
 .rowlist { display: grid; gap: 8px; padding: 8px 12px 0; }
 .result { position: relative; display: block; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 11px 46px 11px 14px; }
@@ -186,11 +195,11 @@ s { text-decoration-thickness: 1px; }
 .status .bad { color: var(--sale); }
 
 /* 底部分頁列 */
-.tabs { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr); max-width: 720px; margin: 0 auto;
+.tabs { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); max-width: 720px; margin: 0 auto;
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid var(--line); }
 .tabs button { position: relative; height: var(--tabs-h); display: grid; place-items: center; align-content: center; gap: 3px; font-size: 11px; color: var(--muted); }
 .tabs button[hidden] { display: none; }
-.tabs.five { grid-template-columns: repeat(5, 1fr); }
+@media (max-width: 345px) { .tabs button { font-size: 10px; } } /* 管理員有六個分頁，小螢幕放得下「管理員設定」 */
 .tabs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .tabs button[aria-current="page"] { color: var(--ink); font-weight: 700; }
 .tabs button[aria-current="page"] svg { stroke-width: 2.1; }
@@ -221,6 +230,7 @@ s { text-decoration-thickness: 1px; }
 .gbuy > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
 .gbuy .gbuy-label { flex-basis: 100%; font-size: 12px; color: var(--muted); }
 .gbuy .nt { font-size: 26px; }
+.gbuy .gbuy-trial { flex-basis: 100%; font-size: 13px; font-weight: 500; color: var(--best); }
 .gbuy s { font: 500 14px/1.2 var(--font-num); color: var(--muted); }
 .btn-buy { flex: none; padding: 10px 14px; border-radius: 10px; background: var(--brand); color: #fff; font-size: 14px; font-weight: 500; text-decoration: none; }
 
@@ -255,6 +265,7 @@ s { text-decoration-thickness: 1px; }
 
 .lowbox { display: grid; gap: 3px; padding: 12px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); font-size: 14px; }
 .lowbox b { font: 700 17px/1.2 var(--font-num); color: var(--low); }
+.lowbox.free b { color: var(--ink); }
 .lowbox .muted { font-size: 12.5px; color: var(--muted); }
 .lowbox .links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .warnbox { padding: 9px 12px; border-radius: 10px; font-size: 13px; background: color-mix(in srgb, var(--low) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--low) 32%, transparent); }
@@ -436,6 +447,7 @@ s { text-decoration-thickness: 1px; }
 
 @media (min-width: 700px) {
   .list, .rowlist { padding-left: 16px; padding-right: 16px; }
+  .gifts { margin-left: 16px; margin-right: 16px; }
   .gpanel { padding-left: 16px; padding-right: 16px; }
   .shots { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   /* 電腦與平板：放大的圖最多約佔螢幕八成，左右留給切換鍵 */

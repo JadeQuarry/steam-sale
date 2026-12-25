@@ -17,6 +17,7 @@ export const DATA_FULL = { ...DATA_BASE, include_basic_info: true, include_scree
 export const SORT_ID = 2; // 依編號排：翻頁途中順序不會變，最不容易漏
 export const SORT_TOP = 12; // 依該地區的熱銷排行
 
+// free：false 只要付費的、true 只要免費的、null 都要
 export function queryUrl({ cc, lang = 'english', start = 0, count = 1000, sort = SORT_ID, discounted = false, free = false, data }) {
   const q = {
     query: {
@@ -24,7 +25,7 @@ export function queryUrl({ cc, lang = 'english', start = 0, count = 1000, sort =
       filters: {
         released_only: true,
         type_filters: { include_games: true },
-        price_filters: free ? { only_free_items: true } : { exclude_free_items: true, ...(discounted ? { min_discount_percent: 1 } : {}) },
+        ...(free === null ? {} : { price_filters: free ? { only_free_items: true } : { exclude_free_items: true, ...(discounted ? { min_discount_percent: 1 } : {}) } }),
       },
     },
     context: { language: lang, country_code: cc },
@@ -78,13 +79,14 @@ export async function crawl(http, { size = 1000, step = 990, lines = 4, expired 
   return { ok: true, total, got: seen.size, failed, complete: failed === 0 && seen.size >= total * 0.95, seen };
 }
 
-// 熱銷排行：只要編號，資料量很小
-export async function topIds(http, { pages, size = 1000, sleep = wait, ...opts }) {
+// 熱銷排行：回傳編號。有給 onItem（連同 data）的話，順便把每一款的資料交出去
+export async function topIds(http, { pages, size = 1000, sleep = wait, onItem, ...opts }) {
   const out = [];
   for (let i = 0; i < pages; i++) {
     const res = await page(http, { ...opts, sort: SORT_TOP, start: i * size, count: size }, sleep);
     if (!res) break;
     for (const x of res.ids || []) if (x && x.appid) out.push(x.appid);
+    if (onItem) for (const it of res.store_items || []) if (it && it.appid) onItem(it);
     if ((i + 1) * size >= res.metadata.total_matching_records) break;
   }
   return out;
@@ -137,7 +139,8 @@ function parseOption(b) {
     c = Math.round((1 - p / o) * 100);
   }
   // 同時有好幾個折扣時，最早到期的那個一結束，價格就會變
-  const ends = (b.active_discounts || []).map((d) => Number(d.discount_end_date) || 0).filter((x) => x > 0);
+  // 限時免費（送的）截止時間寫在另一個欄位
+  const ends = [...(b.active_discounts || []).map((d) => d.discount_end_date), b.is_free_to_keep ? b.free_to_keep_ends : 0].map((x) => Number(x) || 0).filter((x) => x > 0);
   return { p, o: c > 0 && p < o ? o : p, c: c > 0 && p < o ? c : 0, e: c > 0 && ends.length ? Math.min(...ends) : 0, text: String(b.formatted_final_price || '') };
 }
 
@@ -147,9 +150,11 @@ export function parsePrice(it) {
   const price = parseOption(it.best_purchase_option);
   return price && it.best_purchase_option.bundleid ? { ...price, pack: true } : price;
 }
-// 單買價＝第一個「不是組合包」的買法，跟 Steam 商店頁最上面那個購買按鈕一致。只跟著組合包賣的，才用組合包的價格
+// 單買價＝第一個「不是組合包」的買法，跟 Steam 商店頁最上面那個購買按鈕一致（正在送的話，以送的那個為準）。
+// 只跟著組合包賣的，才用組合包的價格
 export function parseSingle(it) {
-  const one = (it.purchase_options || []).find((b) => b && b.packageid && (!b.package_group || b.package_group === 'default'));
+  const all = (it.purchase_options || []).filter((b) => b && b.packageid && (!b.package_group || b.package_group === 'default'));
+  const one = all.find((b) => b.is_free_to_keep) || all[0];
   return parseOption(one || it.best_purchase_option);
 }
 

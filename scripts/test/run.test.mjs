@@ -314,6 +314,14 @@ test('資料版本不同（算法改過）：舊紀錄不沿用，從頭開始',
   await assert.rejects(fs.access(path.join(dir, 'cache', 'price-XX.json')), '用不到的舊檔也清掉');
 });
 
+test('限時免費的買法：截止時間寫在 free_to_keep_ends（2026-12-25 的真實回應）', () => {
+  const promo = { packageid: 1919031, final_price_in_cents: '0', original_price_in_cents: '80000', formatted_final_price: 'NT$ 0.00', discount_pct: 100, is_free_to_keep: true, free_to_keep_ends: 1798221600, package_group: 'default', free_to_keep_base_package: 264135 };
+  const normal = { packageid: 264135, final_price_in_cents: '80000', formatted_final_price: 'NT$ 800.00', package_group: 'default' };
+  const want = { p: 0, o: 80000, c: 100, e: 1798221600, text: 'NT$ 0.00' };
+  assert.deepEqual(parsePrice({ best_purchase_option: promo }), want);
+  for (const list of [[promo, normal], [normal, promo]]) assert.deepEqual(parseSingle({ best_purchase_option: promo, purchase_options: list }), want);
+});
+
 // ───────── 免費遊戲 ─────────
 // 八款免費遊戲：編號, 在線人數, 評論數, 好評率
 const FREE = [[1010, 900000, 2000000, 60], [1020, 100000, 900000, 88], [1030, 50000, 90000, 85], [1040, 300, 130000, 97], [1050, 8000, 5000, 75], [1060, 40, 30, 90], [1070, 5, 12, 100], [1080, 60000, 40000, 30]]
@@ -332,7 +340,17 @@ test('熱門免費遊戲：挑最多人玩、評論最多的；好評七成以�
   assert.deepEqual(list.map((x) => x.pl), [100000, 50000, 8000, 300, 900000, 60000]);
   assert.ok(list.every((x) => x.f & F.FREE));
   assert.deepEqual(list.filter((x) => x.f & F.IAP).map((x) => x.id), [1020], '有內購的要標出來');
-  assert.deepEqual(site.free, { n: 6, gifts: 0, good: 70 });
+  assert.deepEqual(site.free, { n: 6, gifts: 0, weeks: 0, good: 70 });
+});
+
+test('Steam 的免費查詢漏掉的熱門遊戲，從在線人數排行補回來；付費的和試玩版不會混進來', async () => {
+  const w = [...world(), ...FREE.filter((g) => g.id > 1030)];
+  w[0].players = 700000; // 付費遊戲也可能在排行裡
+  const { go, read } = await setup([...w, game(1440, { zh: '絕地要塞', free: true, lost: true, players: 117617, reviews: 1100000, pct: 89 }), game(1450, { zh: '試玩版', free: true, type: 1, players: 200000, reviews: 0 })]);
+  await go();
+  const list = await readFree(read);
+  assert.deepEqual([list[0].id, list[0].n, list[0].pl], [1440, '絕地要塞', 117617]);
+  assert.ok(!list.some((x) => x.id === 1450 || x.id === w[0].id));
 });
 
 test('免費遊戲搜尋得到、有自己的遊戲頁資料，不會混進特價與比價', async () => {
@@ -350,21 +368,68 @@ test('免費遊戲搜尋得到、有自己的遊戲頁資料，不會混進特�
   for (const cc of ['TW', 'JP']) assert.ok(!(await sale(cc)).some((x) => x.id > 1000 && x.id < 2000));
 });
 
-test('限時免費：價格真的是 0 元才算；Steam 標成暫時免費、其實還在賣的不算', async () => {
-  const w = [...world(), ...FREE,
-    game(2010, { zh: '送的一', price: { TW: [488, 0, END], JP: [2000, 0, END] } }), // 照一般特價列出來，折 100%
-    game(2020, { zh: '送的二', free: true, temp: true, price: { TW: [300, 0, END] } }), // 期間被 Steam 歸到免費遊戲
-    game(2030, { zh: '還在賣', free: true, temp: true, price: { TW: [488, 97, END] }, players: 500000, reviews: 20000 })]; // 標記說暫時免費，商店頁卻要 NT$97
-  const { go, read } = await setup(w);
+test('限時免費：折到 0 元的列在最上面，特價清單、遊戲頁、搜尋的價格也一致；送完就恢復', async () => {
+  const w = [...world(), ...FREE, game(2010, { zh: '送的', price: { TW: [488, null, 0], JP: [2000, null, 0] }, keep: END, reviews: 3000 })];
+  const { go, read, sale, steam } = await setup(w);
   const { site } = await go();
+  assert.equal(site.free.gifts, 1);
   const { gift } = await read('free.json');
-  assert.deepEqual(gift.map((x) => [x.id, x.n, x.o, x.t]).sort(), [[2010, '送的一', 488, END], [2020, '送的二', 300, END]]);
-  assert.equal(site.free.gifts, 2);
-  const list = await readFree(read);
-  assert.ok(!list.some((x) => x.id >= 2000), '限時免費的不混進一直免費的清單');
-  // 送完之後就不再列
+  assert.deepEqual(gift.map((x) => [x.id, x.n, x.o, x.t]), [[2010, '送的', 488, END]]);
+  assert.ok(!(await readFree(read)).some((x) => x.id === 2010), '不混進一直免費的清單');
+  for (const [cc, was] of [['TW', 488], ['JP', 2000]]) {
+    const x = (await sale(cc)).find((g) => g.id === 2010);
+    assert.deepEqual([x.price, x.orig, x.pct, x.end], [0, was, 100, END]);
+  }
+  const s = await read('search/a.json');
+  const k = s.id.indexOf(2010);
+  assert.deepEqual([s.s[k], s.o[k], s.c[k]], [0, 488, 100]);
+  assert.equal((await read(`info/${shardOf(2010, 4)}.json`))[2010].s, '送的的介紹。');
+  // 隔天還在送：照樣列著；送完之後恢復原價
+  assert.equal((await go(new Date(+NOW + DAY))).site.free.gifts, 1);
+  steam.games.get(2010).keep = 0;
   const { site: after } = await go(new Date((END + 60) * 1000));
   assert.equal(after.free.gifts, 0);
+  const t = await read('search/a.json');
+  assert.deepEqual([t.s[t.id.indexOf(2010)], t.c[t.id.indexOf(2010)]], [488, 0]);
+});
+
+test('明明要錢、卻被 Steam 歸在免費的（例如戰地風雲 6）：不算免費遊戲，照樣出現在特價與比價', async () => {
+  const odd = game(2020, { zh: '戰地', en: 'Battle', odd: true, price: { TW: [2099, 524, END], JP: [8000, 2000, END] }, players: 26000, reviews: 309000, pct: 62 });
+  const { go, read, sale } = await setup([...world(), ...FREE, odd], { FULL_DAYS: 2 });
+  await go();
+  const seen = async () => {
+    assert.ok(!(await readFree(read)).some((x) => x.id === 2020));
+    const tw = await sale('TW');
+    assert.deepEqual([tw[0].id, tw[0].price, tw[0].orig, tw[0].pct], [2020, 524, 2099, 75], '照熱銷排行排在前面');
+    assert.equal((await sale('JP')).find((x) => x.id === 2020).price, 2000);
+    const row = (await read(`cmp/${shardOf(2020, 4)}.json`)).G[2020];
+    assert.deepEqual([row.n, row.e, row.w[0]], ['戰地', 'Battle', 524]);
+    assert.ok(!(row.f & F.FREE));
+    return tw[0].start;
+  };
+  const first = await seen();
+  // 第三天整批重抓：付費清單裡沒有它，但不能當成下架，也不能變成「今天才開始特價」
+  await go(new Date(+NOW + 2 * DAY));
+  assert.equal(await seen(), first);
+});
+
+test('免費週末：正在進行的才列，寫出現價與截止時間；沒在特價的也找得到', async () => {
+  const s = Math.floor(+NOW / 1000);
+  const w = [...world(), ...FREE,
+    game(2110, { zh: '週末特價中', price: { TW: [1000, 250, END] }, week: [s - 100, s + 5000], reviews: 9000 }),
+    game(2120, { zh: '週末沒特價', price: { TW: [600, null, 0] }, week: [s - 100, s + 9000], reviews: 8000 }),
+    game(2130, { zh: '下禮拜', price: { TW: [600, 300, END] }, week: [s + 5000, s + 9000] }),
+    game(2140, { zh: '上禮拜', price: { TW: [600, 300, END] }, week: [s - 9000, s - 5000] }),
+    game(2150, { zh: '台灣沒賣', price: { US: [20, 10, END] }, week: [s - 100, s + 5000] })];
+  const { go, read } = await setup(w);
+  const { site } = await go();
+  const { week, gift } = await read('free.json');
+  assert.deepEqual(week.map((x) => [x.id, x.n, x.s, x.t]), [[2110, '週末特價中', 250, s + 5000], [2120, '週末沒特價', 600, s + 9000]]);
+  assert.deepEqual([site.free.weeks, gift.length], [2, 0]);
+  assert.equal((await read(`cmp/${shardOf(2120, 4)}.json`)).G[2120].fw, s + 9000);
+  // 隔天已經結束：就算只抓特價，也不會留著
+  const { site: after } = await go(new Date(+NOW + DAY));
+  assert.equal(after.free.weeks, 0);
 });
 
 test('免費遊戲或在線人數查不到：沿用上次的，價格照常更新', async () => {

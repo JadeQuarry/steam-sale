@@ -12,13 +12,14 @@ const H = (n) => (n.toString(16).padStart(8, '0') + 'ab12cd34ef56ab78cd90ef12ab3
 
 // 一款假遊戲。price：{ 地區: [原價, 特價或 null, 截止秒數] }（都是一般金額，不是放大 100 倍的）
 // pack：同樣的寫法，代表有個更便宜的組合包，Steam 會把它當成「最划算的買法」
-// free：免費遊戲；temp：Steam 標成「暫時免費」；players：現在幾個人在玩
+// free：免費遊戲；players：現在幾個人在玩；lost：免費查詢會漏掉它；type：0 遊戲、1 試玩版
+// keep：限時免費送到什麼時候；odd：明明要錢，Steam 卻歸在免費遊戲裡；week：免費週末 [開始, 結束]
 export function game(id, o = {}) {
   return {
     id, zh: o.zh || `遊戲${id}`, en: o.en || `Game ${id}`, ja: o.ja || o.en || `Game ${id}`, sc: o.sc || o.en || `Game ${id}`,
     reviews: o.reviews ?? 500, pct: o.pct ?? 90, zhReviews: o.zhReviews ?? 20, zhPct: o.zhPct ?? 80,
     langs: o.langs || [0, 7], audio: o.audio || [0], tags: o.tags || [19, 21], desc: o.desc || [], cats: o.cats || [2, 28], deck: o.deck ?? 3, hidden: !!o.hidden,
-    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000, free: !!o.free, temp: !!o.temp, players: o.players,
+    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000, free: !!o.free, players: o.players, keep: o.keep || 0, odd: !!o.odd, week: o.week, lost: !!o.lost, type: o.type || 0,
   };
 }
 
@@ -38,10 +39,11 @@ export class MockSteam {
   item(g, ctx, data) {
     const cc = ctx.country_code;
     const name = { tchinese: g.zh, japanese: g.ja, schinese: g.sc }[ctx.language] || g.en;
-    const it = { item_type: 0, id: g.id, success: 1, visible: !g.hidden, name, appid: g.id, type: 0, categories: { supported_player_categoryids: g.cats.filter((x) => x < 28), feature_categoryids: [22, ...g.cats.filter((x) => x === 35)], controller_categoryids: g.cats.filter((x) => x === 28) } };
+    const it = { item_type: 0, id: g.id, success: 1, visible: !g.hidden, name, appid: g.id, type: g.type, categories: { supported_player_categoryids: g.cats.filter((x) => x < 28), feature_categoryids: [22, ...g.cats.filter((x) => x === 35)], controller_categoryids: g.cats.filter((x) => x === 28) } };
     if (g.desc.length) it.content_descriptorids = g.desc;
     if (g.free) it.is_free = true;
-    if (g.temp) it.is_free_temporarily = true;
+    if (g.keep) it.is_free = it.is_free_temporarily = true;
+    if (g.week) it.free_weekend = { start_time: g.week[0], end_time: g.week[1] };
     const cur = this.badCurrency.has(cc) ? 'EUR' : { TW: 'TWD', JP: 'JPY', US: 'USD', HK: 'HKD' }[cc];
     const cents = (x) => String(Math.round(x * 100));
     const option = (p, head) => {
@@ -55,8 +57,10 @@ export class MockSteam {
     if (g.price[cc]) {
       const one = option(g.price[cc], { packageid: g.id + 1 });
       const pack = g.pack[cc] && option(g.pack[cc], { bundleid: g.id + 2, included_game_count: 2 });
-      it.best_purchase_option = pack || one;
-      if (data.include_all_purchase_options) it.purchase_options = [...(pack ? [pack] : []), { ...one, packageid: g.id + 3, package_group: 'dlc', final_price_in_cents: '100' }, one, { ...one, packageid: g.id + 4, final_price_in_cents: cents(99999) }];
+      // 限時免費：多一個 0 元的買法排在最前面。截止時間寫在 free_to_keep_ends，沒有 active_discounts（照 2026-12-25 的真實回應）
+      const gift = g.keep && { packageid: g.id + 5, final_price_in_cents: '0', original_price_in_cents: one.final_price_in_cents, formatted_final_price: SIGN[cur](0), discount_pct: 100, is_free_to_keep: true, free_to_keep_ends: g.keep, user_can_purchase_as_gift: false, package_group: 'default', free_to_keep_base_package: g.id + 1 };
+      it.best_purchase_option = gift || pack || one;
+      if (data.include_all_purchase_options) it.purchase_options = [...(gift ? [gift] : []), ...(pack ? [pack] : []), { ...one, packageid: g.id + 3, package_group: 'dlc', final_price_in_cents: '100' }, one, { ...one, packageid: g.id + 4, final_price_in_cents: cents(99999) }];
     }
     if (data.include_reviews) {
       it.reviews = g.reviews ? { summary_filtered: { review_count: g.reviews, percent_positive: g.pct }, summary_language_specific: { review_count: g.zhReviews, percent_positive: g.zhPct } } : {};
@@ -92,16 +96,16 @@ export class MockSteam {
     }
     const q = JSON.parse(u.searchParams.get('input_json'));
     const cc = q.context.country_code;
-    const onlyFree = !!(q.query && q.query.filters.price_filters.only_free_items);
-    this.log.push({ kind: u.pathname.includes('GetItems') ? 'items' : onlyFree ? 'free' : 'query', cc, ...q });
+    const pf = (q.query && q.query.filters.price_filters) || {};
+    const onlyFree = !!pf.only_free_items;
+    this.log.push({ kind: u.pathname.includes('GetItems') ? 'items' : onlyFree ? 'free' : q.query.sort === 12 ? 'rank' : 'query', cc, ...q });
     if (onlyFree && this.noFree) return new Response('no', { status: 404 });
     if (this.down.has(cc)) return new Response('no', { status: 404 });
     if (u.pathname.includes('GetItems')) {
       if (this.noItems) return new Response('no', { status: 404 });
       return json({ response: { store_items: q.ids.map(({ appid }) => (this.games.get(appid) ? this.item(this.games.get(appid), q.context, q.data_request) : { appid, id: appid, success: 8 })).filter((x) => x.success === 1) } });
     }
-    const pf = q.query.filters.price_filters;
-    let list = [...this.games.values()].filter((g) => (cc === HOME ? !g.noTW : true) && (pf.only_free_items ? g.free : !g.free && g.price[cc] !== undefined) && (!pf.min_discount_percent || ((g.pack[cc] || g.price[cc])[1] ?? null) !== null) && !this.miss.has(`${cc}:${g.id}`));
+    let list = [...this.games.values()].filter((g) => (cc === HOME ? !g.noTW : true) && (pf.only_free_items ? (g.free || g.keep || g.odd) && !g.lost && !g.type : pf.exclude_free_items ? !g.free && !g.keep && !g.odd && g.price[cc] !== undefined : g.free || g.price[cc] !== undefined) && (!pf.min_discount_percent || ((g.pack[cc] || g.price[cc])[1] ?? null) !== null) && !this.miss.has(`${cc}:${g.id}`));
     list.sort(q.query.sort === 12 ? (a, b) => b.reviews - a.reviews : (a, b) => a.id - b.id);
     const total = list.length;
     list = list.slice(q.query.start, q.query.start + q.query.count);

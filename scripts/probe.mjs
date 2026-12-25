@@ -46,7 +46,7 @@ for (const c of COUNTRIES) {
     line(!!f && f.list.length > 100, '挑選熱門免費遊戲', f ? `${Math.round((Date.now() - t) / 1000)} 秒` : '抓不到');
     if (f) {
       f.list.forEach((g, k) => console.log(`${String(k + 1).padStart(3)}  ${String(g.pl).padStart(8)} 人  ${String(g.r).padStart(8)} 則 ${String(g.q).padStart(3)}%  ${g.id}  ${g.n}`));
-      for (const g of f.gifts) console.log(`限時免費  ${g.id}  ${g.g.n}  原價 ${g.o / 100}  截止 ${g.e ? new Date(g.e * 1000).toISOString() : '沒有寫'}`);
+      for (const x of f.sold) console.log(`歸在免費、其實有標價：${x.id}  ${x.g.n}  ${x.g.r} 則 ${x.g.q}%`);
     }
   }
 }

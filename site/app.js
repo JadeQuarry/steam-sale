@@ -61,9 +61,10 @@
     tab: 'sale', cc: store.get('cc', 'TW'), sort: store.get('sort', 'hot'), wide: store.get('wide', false),
     zh: false, party: false, deck: false, low: false, q: '', sq: '', hideAdult: store.get('hideAdult', true),
     rec: false, cat: new Set(), // 篩選：站長推薦、分類標籤
+    fsort: store.get('fsort', 'rec'), // 免費遊戲的排序
     favs: new Set(idList(store.get('fav', [])).filter(Number.isInteger)),
     nopes: idList(store.get('nope', [])).filter((x) => x && Number.isInteger(x.id)),
-    meta: null, on: [], sale: {}, cmp: {}, info: {}, search: {}, tags: null, limit: 40,
+    meta: null, on: [], sale: {}, cmp: {}, info: {}, search: {}, free: null, tags: null, limit: 40,
   };
 
   // ───────── 金額、日期 ─────────
@@ -79,6 +80,7 @@
   const int = (v) => Number(v).toLocaleString('en-US');
   // 評論數：滿一萬改用「萬」
   const many = (n) => (n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e6 ? 0 : 1).replace(/\.0$/, '')} 萬` : int(n));
+  const manyOf = (n, unit) => many(n) + (n >= 1e4 ? '' : ' ') + unit; // 「10.5 萬則」中間不空格，「980 則」要空格
   const country = (cc) => S.meta.countries.find((c) => c.cc === cc);
   const toTwd = (v, c) => v * S.meta.rates[c.cur];
   const md = (ms) => {
@@ -290,19 +292,20 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, 7000);
   }
+  // 只重畫清單、不動上面的篩選列（畫面會停在原地）；目前不在清單上就整頁重畫
+  const redrawList = () => (S.tab === 'sale' && saleDom ? updateList(false) : S.tab === 'free' && freeDom ? updateFree() : RENDER[S.tab]());
   // 標為不喜歡：馬上從畫面拿掉，並給一個「復原」的機會
   function dislike(id, title, f) {
     const wasFav = S.favs.delete(id);
     if (wasFav) store.set('fav', [...S.favs]);
     if (!nopeIds.has(id)) S.nopes.push({ id, t: title, ...(f & F.ADULT ? { x: 1 } : {}) });
     saveNope();
-    const redraw = () => (S.tab === 'sale' && saleDom ? updateList(false) : RENDER[S.tab]());
-    redraw();
+    redrawList();
     refreshFavDot();
     toast(`已隱藏「${title}」，之後不再顯示`, '復原', () => {
       removeNope(id);
       if (wasFav) toggleFav(id);
-      redraw();
+      redrawList();
     });
   }
   const nopeBtn = (id, title, cls, f) =>
@@ -341,8 +344,21 @@
   ];
   function reviewLine(q, r) {
     const x = X.rating(q, r);
-    return h('span', { class: 'rate ' + x.kind }, h('b', { text: x.text }), r >= 10 ? ` ${q}%・${many(r)}${r < 1e4 ? ' ' : ''}則` : '');
+    return h('span', { class: 'rate ' + x.kind }, h('b', { text: x.text }), r >= 10 ? ` ${q}%・${manyOf(r, '則')}` : '');
   }
+
+  // ───────── 「特價」與「免費」共用的篩選（按下後兩邊都有效） ─────────
+  const toggle = (prop, label, title, redraw, keep) =>
+    h('button', { type: 'button', class: 'toggle', title, 'aria-pressed': String(S[prop]), onclick: (ev) => { S[prop] = !S[prop]; if (keep) store.set(prop, S[prop]); ev.currentTarget.setAttribute('aria-pressed', String(S[prop])); redraw(); } }, label);
+  const tagToggles = (redraw) => [
+    siteOn('zh') ? toggle('zh', '有中文', '只看有繁體或簡體中文的遊戲', redraw) : null,
+    siteOn('party') ? toggle('party', '派對', '只看玩家標為派對遊戲的', redraw) : null,
+    siteOn('deck') ? toggle('deck', 'Steam Deck', '只看 Steam Deck 已驗證或可玩的遊戲', redraw) : null,
+  ];
+  const adultToggle = (redraw) => (siteOn('adult') ? toggle('hideAdult', '隱藏成人向', '依 Steam 官方的成人內容標示與站長的標記判斷', redraw, true) : null);
+  const passes = (r) => (!S.hideAdult || !isAdult(r.f, markOf(r.id))) && (!picked('zh') || r.f & (F.TC | F.SC)) && (!picked('party') || r.f & F.PARTY) && (!picked('deck') || deckOf(r.f) >= 2);
+  // 不喜歡的遊戲、管理員隱藏或關掉的，一律當作不存在
+  const visible = (r) => !nopeIds.has(r.id) && !banned(r.f, markOf(r.id));
 
   // ───────── 特價清單 ─────────
   const SORTS = [['hot', '最熱銷'], ['pct', '折扣最多'], ['price', '價格最低'], ['rate', '評價最好'], ['end', '即將結束'], ['new', '最新特價'], ['rel', '最新上市'], ['name', '依名稱']];
@@ -361,17 +377,12 @@
         h('button', { type: 'button', title, 'aria-pressed': String(S.wide === v), onclick: (ev) => { S.wide = v; store.set('wide', v); [...ev.currentTarget.parentNode.children].forEach((b) => b.setAttribute('aria-pressed', String(b === ev.currentTarget))); updateList(true); } }, label)));
     const sort = h('select', { class: 'select', id: 'sortBy', 'aria-label': '排序方式', onchange: (ev) => { S.sort = ev.target.value; store.set('sort', S.sort); updateList(true); } },
       SORTS.map(([v, label]) => h('option', { value: v, selected: S.sort === v }, label)));
-    const toggle = (prop, label, title, keep) =>
-      h('button', { type: 'button', class: 'toggle', title, 'aria-pressed': String(S[prop]), onclick: (ev) => { S[prop] = !S[prop]; if (keep) store.set(prop, S[prop]); ev.currentTarget.setAttribute('aria-pressed', String(S[prop])); updateList(true); } }, label);
+    const redraw = () => updateList(true);
     const input = h('input', { type: 'search', id: 'saleFilter', placeholder: '在特價裡找遊戲', autocomplete: 'off', enterkeyhint: 'search', 'aria-label': '在特價裡找遊戲', value: S.q,
       oninput: (ev) => { S.q = ev.target.value; updateList(true); } });
     const extra = h('span', { class: 'extra' }); // 站長推薦、分類標籤的篩選（由 drawExtra 填）
-    const filters = h('div', { class: 'filters' }, seg, sort,
-      siteOn('zh') ? toggle('zh', '有中文', '只看有繁體或簡體中文的遊戲') : null,
-      siteOn('party') ? toggle('party', '派對', '只看玩家標為派對遊戲的') : null,
-      siteOn('deck') ? toggle('deck', 'Steam Deck', '只看 Steam Deck 已驗證或可玩的遊戲') : null,
-      m.histOk && siteOn('low') ? toggle('low', '史低', '只看目前是追蹤以來最低價的遊戲') : null, extra,
-      siteOn('adult') ? toggle('hideAdult', '隱藏成人向', '依 Steam 官方的成人內容標示與站長的標記判斷', true) : null,
+    const filters = h('div', { class: 'filters' }, seg, sort, tagToggles(redraw),
+      m.histOk && siteOn('low') ? toggle('low', '史低', '只看目前是追蹤以來最低價的遊戲', redraw) : null, extra, adultToggle(redraw),
       h('div', { class: 'field' }, input));
     const bulk = m.bulk && live(m.bulk.end) && S.cc === m.home
       ? h('p', { class: 'bulk' }, h('b', null, '大特賣進行中'), `多數特價到 ${md(m.bulk.end * 1000)} ${clock(m.bulk.end * 1000)} 為止`) : null;
@@ -449,10 +460,9 @@
       return;
     }
     const q = normQ(S.q);
-    // 不喜歡的遊戲、管理員隱藏或關掉的當作不存在；其他的依篩選決定
-    const shown = ready.flatMap((k) => got[k]).filter((r) => live(r.t) && !nopeIds.has(r.id) && !banned(r.f, markOf(r.id)));
+    const shown = ready.flatMap((k) => got[k]).filter((r) => live(r.t) && visible(r));
     const marked = (m) => (!rec || m.r !== undefined) && cats.every((x) => m.c.includes(x.id));
-    const rows = shown.filter((r) => marked(markOf(r.id)) && (!S.hideAdult || !isAdult(r.f, markOf(r.id))) && (!picked('zh') || r.f & (F.TC | F.SC)) && (!picked('party') || r.f & F.PARTY) && (!picked('deck') || deckOf(r.f) >= 2) && (!picked('low') || r.low)
+    const rows = shown.filter((r) => marked(markOf(r.id)) && passes(r) && (!picked('low') || r.low)
       && (!q || (r.k ||= normQ(r.n + ' ' + r.e + ' ' + r.a)).includes(q)));
     viewRows = rows.sort(ORDER[S.sort] || ORDER.hot);
     const what = wide ? '' : '熱門';
@@ -477,19 +487,78 @@
   }
   const bigPrice = (twd, isTw) => (twd < 0.5 ? h('span', { class: 'nt', text: '免費' }) : h('span', { class: 'nt' }, h('small', null, isTw ? 'NT$' : '約 NT$'), nt(twd)));
 
-  function card(r, c) {
-    const when = endText(r.t);
-    const isTw = c.cur === 'TWD';
+  // 清單上的一張卡片。right＝右邊那一塊（價格或在線人數），head、tail＝標籤前面、後面要接的東西
+  function listCard(r, right, head, tail) {
     const mark = markOf(r.id);
     return h('li', { class: 'card' },
       h('button', { type: 'button', class: 'card-main', onclick: () => openGame(r.id, r) },
         thumb(r.id, isAdult(r.f, mark) ? null : r.i, r.n),
         h('span', { class: 'info' }, h('span', { class: 'title', text: r.n }), reviewLine(r.q, r.r)),
-        h('span', { class: 'price' }, bigPrice(toTwd(r.s, c), isTw), h('span', { class: 'local' }, isTw ? null : money(r.s, c.cur) + ' ', h('s', null, money(r.o, c.cur)))),
-        h('span', { class: 'foot' },
-          h('span', { class: 'tag pct', text: `−${r.c}%` }), r.low ? lowTag() : null, zhTag(r.f), partyTag(r.f), markTags(mark), deckTag(r.f),
-          when.text ? h('span', { class: 'when' + (when.soon ? ' soon' : ''), text: when.text }) : null)),
+        h('span', { class: 'price' }, right),
+        h('span', { class: 'foot' }, head, zhTag(r.f), partyTag(r.f), markTags(mark), deckTag(r.f), tail)),
       starBtn(r.id, 'star'), nopeBtn(r.id, r.n, 'nope', r.f), mark.r ? h('p', { class: 'hint say' }, h('b', null, '站長：'), mark.r) : null);
+  }
+  const whenTag = (end) => {
+    const { text, soon } = endText(end);
+    return text ? h('span', { class: 'when' + (soon ? ' soon' : ''), text }) : null;
+  };
+  function card(r, c) {
+    const isTw = c.cur === 'TWD';
+    return listCard(r,
+      [bigPrice(toTwd(r.s, c), isTw), h('span', { class: 'local' }, isTw ? null : money(r.s, c.cur) + ' ', h('s', null, money(r.o, c.cur)))],
+      [h('span', { class: 'tag pct', text: `−${r.c}%` }), r.low ? lowTag() : null],
+      whenTag(r.t));
+  }
+
+  // ───────── 免費遊戲 ─────────
+  // 推薦＝檔案裡排好的順序（玩的人多，而且好評率達標），站長推薦的再往前放
+  const FSORTS = [['rec', '推薦'], ['play', '最多人玩'], ['rate', '評價最好'], ['rel', '最新上市']];
+  const FORDER = {
+    rec: (a, b) => (markOf(b.id).r !== undefined) - (markOf(a.id).r !== undefined) || a.ord - b.ord,
+    play: (a, b) => b.pl - a.pl || a.ord - b.ord,
+    rate: ORDER.rate,
+    rel: ORDER.rel,
+  };
+  const loadFree = () => once(S, 'free', async () => {
+    const d = await getJson('free.json');
+    return (S.free = { gift: d.gift, week: d.week, list: d.id.map((id, i) => ({ id, n: d.n[i], r: d.r[i], q: d.q[i], f: d.f[i], d: d.d[i], i: d.i[i], pl: d.pl[i], ord: i })) });
+  });
+  let freeDom = null;
+  function renderFree() {
+    const view = $('#view');
+    const say = (title, text) => view.replaceChildren(h('p', { class: 'state' }, title ? h('b', null, title) : null, text));
+    if (!S.meta.free) return say('還沒有免費遊戲的資料', '下一次更新完成後就會出現。');
+    if (!S.free || !S.free.list) {
+      say('', '正在讀取免費遊戲…');
+      loadFree().then(() => S.tab === 'free' && renderFree(), () => S.tab === 'free' && say('讀不到免費遊戲的清單', '請檢查網路後再試一次。'));
+      return;
+    }
+    const sort = h('select', { class: 'select', id: 'freeSort', 'aria-label': '排序方式', onchange: (ev) => { S.fsort = ev.target.value; store.set('fsort', S.fsort); updateFree(); } },
+      FSORTS.map(([v, label]) => h('option', { value: v, selected: S.fsort === v }, label)));
+    freeDom = { gifts: h('section', { class: 'gifts' }), count: h('p', { class: 'count', 'aria-live': 'polite' }), list: h('ul', { class: 'list free-list' }) };
+    view.replaceChildren(freeDom.gifts, h('div', { class: 'filters' }, sort, tagToggles(updateFree), adultToggle(updateFree)), freeDom.count, freeDom.list);
+    updateFree();
+  }
+  function updateFree() {
+    if (!freeDom || S.tab !== 'free') return;
+    // 平常要錢、現在免費的：領了就是你的（gift），或只能玩到截止（week）。這是提醒，所以不管中文、派對這些篩選
+    const now = (list) => list.filter((g) => live(g.t) && visible(g) && (!S.hideAdult || !isAdult(g.f, markOf(g.id))));
+    const part = (title, text, cards) => (cards.length ? [h('h2', null, title), h('p', null, text), h('ul', { class: 'list' }, cards)] : []);
+    const parts = [
+      ...part('限時免費', '平常要錢，現在 0 元。截止前到 Steam 領取，之後就一直是你的。', now(S.free.gift).map((g) => card({ ...g, s: 0, c: 100 }, country(S.meta.home)))),
+      ...part('免費週末', '這幾天可以免費玩，時間到了要買才能繼續。', now(S.free.week).map((g) => listCard(g, [h('span', { class: 'nt', text: '免費玩' }), h('span', { class: 'local', text: `現價 NT$${nt(g.s)}` })], null, whenTag(g.t)))),
+    ];
+    freeDom.gifts.classList.toggle('none', !parts.length);
+    freeDom.gifts.replaceChildren(...(parts.length ? parts : [h('h2', null, '限時免費'), h('p', null, '現在沒有。平常要錢、暫時免費的遊戲會放在這裡。')]));
+
+    const good = S.meta.free.good;
+    const rec = !FORDER[S.fsort] || S.fsort === 'rec';
+    const shown = S.free.list.filter((r) => visible(r) && (!rec || r.q >= good || markOf(r.id).r !== undefined));
+    const rows = shown.filter(passes).sort(rec ? FORDER.rec : FORDER[S.fsort]);
+    freeDom.count.textContent = `${rec ? '玩的人多、評價也好' : '一直免費'}的熱門遊戲 ${int(shown.length)} 款${rows.length === shown.length ? '' : `，符合條件 ${int(rows.length)} 款`}。在線人數是 ${md(Date.parse(S.meta.updated))} ${clock(Date.parse(S.meta.updated))} 更新時的。`;
+    freeDom.list.replaceChildren(...(rows.length
+      ? rows.map((r) => listCard(r, [h('span', { class: 'nt', text: many(r.pl) }), h('span', { class: 'local', text: '人在玩' })]))
+      : [h('li', { class: 'state' }, h('b', null, '沒有符合條件的遊戲'), '試著放寬篩選條件。')]));
   }
 
   // ───────── 遊戲頁面（價格／語言／評論／資訊／畫面） ─────────
@@ -592,9 +661,13 @@
     const buy = here
       ? h('div', { class: 'gbuy' },
         h('div', null, h('span', { class: 'gbuy-label', text: '台灣區' }), bigPrice(here.twd, true), here.sale ? h('s', { text: `NT$${nt(here.reg)}` }) : null,
-          h('span', { class: 'when' + (when.soon ? ' soon' : ''), text: here.sale ? when.text : '目前沒有特價' })),
+          h('span', { class: 'when' + (when.soon ? ' soon' : ''), text: here.sale ? when.text : '目前沒有特價' }),
+          entry.fw && live(entry.fw) ? h('span', { class: 'gbuy-trial', text: `免費週末：可以免費玩到 ${md(entry.fw * 1000)} ${clock(entry.fw * 1000)}` }) : null),
         extLink(steamUrl(id), 'btn-buy', '到 Steam 看 ↗'))
-      : h('div', { class: 'gbuy' }, h('div', null, h('span', { class: 'gbuy-label', text: '台灣區沒有販售' })), extLink(steamUrl(id), 'btn-buy', '到 Steam 看 ↗'));
+      : h('div', { class: 'gbuy' },
+        entry.f & F.FREE ? h('div', null, h('span', { class: 'gbuy-label', text: '台灣區' }), bigPrice(0, true), h('span', { class: 'when', text: manyOf(entry.pl, '人在玩') }))
+          : h('div', null, h('span', { class: 'gbuy-label', text: '台灣區沒有販售' })),
+        extLink(steamUrl(id), 'btn-buy', '到 Steam 看 ↗'));
     const panel = h('div', { class: 'gpanel', role: 'tabpanel', id: 'gpanel', tabindex: '0' });
     me.panel = panel;
     const tabs = h('div', { class: 'gtabs', role: 'tablist', 'aria-label': '遊戲資料' },
@@ -614,8 +687,7 @@
     const redo = () => {
       if (game !== me) return;
       showGame(id, entry, pushed, me.tab, 'admin');
-      if (S.tab === 'sale' && saleDom) updateList(false);
-      else RENDER[S.tab]();
+      redrawList();
       refreshFavDot();
     };
     body.replaceChildren(top(entry.n, true),
@@ -665,7 +737,16 @@
   const noInfo = (g, what) => note(g.info === false ? '讀不到這款遊戲的詳細資料' : `這款遊戲還沒有${what}資料`, g.info === false ? '請檢查網路後再試一次。' : '新上架的遊戲要等下一次更新才會補上。', steamUrl(g.id), '到 Steam 商店看 ↗');
 
   // ── 價格：台灣的最低紀錄，以及各地區由便宜排到貴 ──
+  // 免費遊戲沒有價格好比，改成說明要不要另外花錢、有多少人在玩
+  function freePanel(g) {
+    const t = Date.parse(S.meta.updated);
+    return h('section', { class: 'lowbox free' },
+      h('p', null, h('b', null, '免費遊玩'), g.entry.f & F.IAP ? '，不用買就能玩。有遊戲內購買，有些東西要另外花錢。' : '，不用買就能玩。Steam 上沒有標示遊戲內購買。'),
+      h('p', null, h('b', null, int(g.entry.pl)), ' 人在玩', h('span', { class: 'muted', text: `（${md(t)} ${clock(t)} 更新時）` })),
+      h('p', { class: 'links' }, extLink(`https://steamdb.info/app/${g.id}/charts/`, 'more-link', 'SteamDB 看人數變化 ↗')));
+  }
   function pricePanel(g) {
+    if (g.entry.f & F.FREE) return freePanel(g);
     const m = S.meta;
     const w = g.entry.w;
     const here = g.rows.find((x) => x.c.cc === m.home);
@@ -987,7 +1068,7 @@
         img === undefined ? null : thumb(id, isAdult(f, mark) ? null : img, n),
         h('span', { class: 'info' }, h('span', { class: 'title', text: n }), e ? h('span', { class: 'sub', text: e }) : null, reviewLine(q, r)),
         h('span', { class: 'price' }, now < 0 ? h('span', { class: 'local', text: '台灣沒有販售' }) : [bigPrice(on ? now : reg, true), on ? h('span', { class: 'local' }, h('s', null, `NT$${nt(reg)}`)) : null]),
-        h('span', { class: 'foot' }, on ? h('span', { class: 'tag pct', text: `−${pct}%` }) : null, zhTag(f), partyTag(f), markTags(mark), deckTag(f), on ? h('span', { class: 'when' + (endText(end).soon ? ' soon' : ''), text: endText(end).text }) : now < 0 ? null : h('span', { class: 'when', text: '目前沒有特價' }))),
+        h('span', { class: 'foot' }, on ? h('span', { class: 'tag pct', text: `−${pct}%` }) : null, zhTag(f), partyTag(f), markTags(mark), deckTag(f), on ? h('span', { class: 'when' + (endText(end).soon ? ' soon' : ''), text: endText(end).text }) : now < 0 || f & F.FREE ? null : h('span', { class: 'when', text: '目前沒有特價' }))),
       starBtn(id, 'star'));
   }
   async function renderSearch() {
@@ -1073,7 +1154,7 @@
       h('p', { class: 'count', text: `收藏 ${list.length} 款，${n ? `其中 ${n} 款台灣區正在特價` : '目前都沒有特價'}` }),
       h('div', { class: 'rowlist' }, list.map(({ id, e, home }) => {
         if (!e) return h('div', { class: 'card' }, h('div', { class: 'result' }, h('span', { class: 'title', text: `編號 ${id} 目前沒有資料` }), h('span', { class: 'meta', text: '可能已下架，或暫時讀不到。按右邊星號可以移除。' })), starBtn(id, 'star'));
-        return resultRow({ id, n: e.n, e: e.e || '', r: e.r, q: e.q, f: e.f, img: e.i, now: home ? home.now : -1, reg: home ? home.reg : 0, pct: home ? home.pct : 0, end: home ? home.end : 0 });
+        return resultRow({ id, n: e.n, e: e.e || '', r: e.r, q: e.q, f: e.f, img: e.i, now: home ? home.now : e.f & F.FREE ? 0 : -1, reg: home ? home.reg : 0, pct: home ? home.pct : 0, end: home ? home.end : 0 });
       })),
       nopeSection());
   }
@@ -1095,9 +1176,7 @@
     return !!(T && T.getSite && T.isAdmin());
   };
   const showAdminTab = () => {
-    const on = canAdmin();
-    $('#adminTab').hidden = !on;
-    $('.tabs').classList.toggle('five', on);
+    $('#adminTab').hidden = !canAdmin();
   };
   async function renderAdmin() {
     const view = $('#view');
@@ -1360,7 +1439,7 @@
         switchRow('adult', '成人向', m.a === undefined ? (bySteam ? 'Steam 標示為成人內容。誤判的話可以關掉。' : 'Steam 沒有標示為成人內容。漏掉的話可以打開。') : '這是你手動標的。', adult, () =>
           save((x) => { x.a = !adult === bySteam ? undefined : adult ? 0 : 1; }, adult ? '已改成「不是成人向」。' : '已標成「成人向」。')),
         switchRow('hide', '對所有人隱藏', '清單、搜尋、收藏都不出現，直接開網址也看不到。', !!m.h, () => save((x) => { x.h = m.h ? undefined : 1; }, m.h ? '已恢復顯示。' : '已對所有人隱藏。')),
-        switchRow('rec', '站長推薦', '遊戲會標「推薦」，「特價」頁可以只看推薦的。', rec, () => save((x) => { x.r = rec ? undefined : note.value.trim(); }, rec ? '已取消推薦。' : '已標成推薦。'))),
+        switchRow('rec', '站長推薦', '遊戲會標「推薦」。「特價」頁可以只看推薦的；免費遊戲會排在「免費」頁最前面。', rec, () => save((x) => { x.r = rec ? undefined : note.value.trim(); }, rec ? '已取消推薦。' : '已標成推薦。'))),
       rec ? h('form', { class: 'ptag-form', onsubmit: (ev) => { ev.preventDefault(); save((x) => { x.r = note.value.trim(); }, note.value.trim() ? '短評已儲存。' : '短評已拿掉。'); } }, note, h('button', { type: 'submit', class: 'ptag-ok' }, '儲存短評')) : null,
       h('p', { class: 'set-cap' }, '分類標籤'),
       S.site.cats.length
@@ -1380,6 +1459,7 @@
       h('section', null, h('h2', null, '怎麼用'),
         h('ul', null,
           h('li', null, `「特價」：預設只列熱門的（評論 ${m.hotReviews} 則以上，或正在熱銷），切到「全部」會連冷門的一起列。可依熱銷、折扣、價格、評價、截止時間排序。`),
+          m.free ? h('li', null, `「免費」：一直免費的熱門遊戲。「推薦」是玩的人多、好評又有 ${m.free.good}% 以上的，也可以改看最多人玩、評價最好、最新上市。平常要錢、暫時免費的放在最上面：「限時免費」領了就是你的，「免費週末」只能玩到截止。`) : null,
           h('li', null, '點任何一款遊戲：「價格」是台灣現價、最低紀錄與各地區對照；「語言」分介面、語音、字幕；「評論」是 Steam 好評率' + (siteOn('tags') ? '、玩家標籤' : '') + '與外部評價；「資訊」是廠商、標籤、Steam Deck 等；「畫面」是預告片與截圖。'),
           h('li', null, '「搜尋比價」：沒在特價的遊戲也查得到。'),
           h('li', null, '星號：收藏想買的遊戲，之後在「收藏」看有沒有特價。只存在這台裝置的瀏覽器裡。'),
@@ -1407,19 +1487,20 @@
         h('ul', null,
           h('li', null, '台幣金額是用匯率換算的參考值，沒有算海外交易手續費。台灣區是 Steam 的實際台幣定價，不用換算。'),
           h('li', null, '價格是遊戲本身單買的價格。有時買組合包更便宜，可以到 Steam 商店頁往下找。'),
-          h('li', null, '只收錄遊戲本體，沒有追加內容、軟體和免費遊戲。'),
+          h('li', null, '只收錄遊戲本體，沒有追加內容和軟體。' + (m.free ? `免費遊戲只收最熱門的 ${m.free.n} 款。` : '')),
+          m.free ? h('li', null, '免費遊戲的在線人數是更新當下查的，不是即時的。') : null,
           h('li', null, '特價開始與結束的當下，這裡可能會晚幾個小時更新。')))));
   }
 
   // ───────── 分頁切換與啟動 ─────────
-  const RENDER = { sale: renderSale, search: renderSearch, fav: renderFav, about: renderAbout, admin: renderAdmin };
+  const RENDER = { sale: renderSale, free: renderFree, search: renderSearch, fav: renderFav, about: renderAbout, admin: renderAdmin };
   function go(tab, push) {
     if (!RENDER[tab]) tab = 'sale';
     S.tab = tab;
     document.querySelectorAll('.tabs button').forEach((b) => (b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
     if (push && location.hash.slice(1) !== tab) setHash('#' + tab, false);
     window.scrollTo(0, 0);
-    saleDom = null;
+    saleDom = freeDom = null;
     RENDER[tab]();
   }
   function showUpdated() {
