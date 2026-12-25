@@ -1,0 +1,21 @@
+name: 收藏特價通知
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: node scripts/notify.mjs check
+        env:
+          NOTIFY_KEY: ${{ secrets.NOTIFY_KEY }}
