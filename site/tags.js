@@ -1,8 +1,13 @@
 // 玩家標籤：大家在「評論」分頁留下的標籤，存在 Firebase 的 Firestore 資料庫裡。
-// 直接呼叫 Firebase 的網路介面，不用另外載入它的程式庫。安全規則在 firebase/firestore.rules。
+// 直接呼叫 Firebase 的網路介面，不用另外載入它的程式庫。
+// 跟任天堂版 SSShop 共用同一個資料庫，安全規則只有一份，放在 SSShop 專案的 firebase/firestore.rules。
 //
 // 資料長這樣：tags/{遊戲代碼}_{玩家代碼} = { g: 遊戲代碼, t: [標籤, …最多 5 個], at: 時間 }
 // 一位玩家在一款遊戲只有一筆，所以同一個人重複按也只算一次。
+// 另外有兩筆管理者的設定，所有人都讀得到，只有管理者能改（任天堂版存在 config/site、config/games，兩邊互不影響）：
+//   config/pcsite  = { off: 關掉的標籤, notice: 公告, block: 擋字清單, cats: 分類標籤, start: 第一次來訪的預設畫面 }
+//   config/pcgames = { g: { 遊戲代碼: { n: 名稱, a: 成人向 1／不是 0, h: 隱藏, r: 推薦短評, c: 分類標籤 } } }
+// 管理員名單兩個網站共用：admins/{裝置代碼} = { note: 名稱, by: 由哪一台加的, at: 時間 }
 (() => {
   'use strict';
   const MAX_CHARS = 12; // 一個標籤最多幾個字
@@ -33,6 +38,12 @@
     return [...map.values()].map((x) => ({ t: x.t, n: x.who.size, mine: !!uid && x.who.has(uid) })).sort((a, b) => b.n - a.n);
   }
 
+  // 一般資料 ↔ Firestore 的寫法
+  const enc = (v) => (typeof v === 'string' ? { stringValue: v } : typeof v === 'boolean' ? { booleanValue: v } : typeof v === 'number' ? { integerValue: String(v) }
+    : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v || {}).map(([k, x]) => [k, enc(x)])) } });
+  const dec = (v) => ('stringValue' in v ? v.stringValue : 'booleanValue' in v ? v.booleanValue : 'integerValue' in v ? Number(v.integerValue) : 'timestampValue' in v ? v.timestampValue
+    : 'arrayValue' in v ? (v.arrayValue.values || []).map(dec) : 'mapValue' in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec(x)])) : null);
+
   class TagError extends Error {
     constructor(kind, detail) {
       super(detail || kind);
@@ -40,7 +51,7 @@
     }
   }
 
-  function firebase({ apiKey, projectId, store, fetch: f = (...a) => fetch(...a), auth = 'https://identitytoolkit.googleapis.com', token = 'https://securetoken.googleapis.com', db = 'https://firestore.googleapis.com' }) {
+  function firebase({ apiKey, projectId, store, docs: [SITE, GAMES] = ['pcsite', 'pcgames'], fetch: f = (...a) => fetch(...a), auth = 'https://identitytoolkit.googleapis.com', token = 'https://securetoken.googleapis.com', db = 'https://firestore.googleapis.com' }) {
     const root = `projects/${projectId}/databases/(default)/documents`;
     const cache = new Map(); // 這次開啟期間看過的遊戲
     let user = store.get('tagUser', null); // { uid, refresh, id, exp }
@@ -158,7 +169,16 @@
         store.set('tagAdmin', admin);
         return { uid: me.uid, admin };
       },
-      recent: () => query({ orderBy: [{ field: { fieldPath: 'at' }, direction: 'DESCENDING' }], limit: 60 }),
+      // 最近留下的標籤，只要代碼開頭是 prefix 的。兩個網站的標籤放在一起，所以除了照時間讀最新的 60 筆，也把這個網站的整批讀回來再挑
+      async recent(prefix) {
+        const g = (op, stringValue) => ({ fieldFilter: { field: { fieldPath: 'g' }, op, value: { stringValue } } });
+        const sets = await Promise.all([
+          query({ orderBy: [{ field: { fieldPath: 'at' }, direction: 'DESCENDING' }], limit: 60 }),
+          query({ where: { compositeFilter: { op: 'AND', filters: [g('GREATER_THAN_OR_EQUAL', prefix), g('LESS_THAN', prefix + '~')] } }, limit: 300 }),
+        ]);
+        const all = new Map(sets.flat().filter((d) => d.g.startsWith(prefix)).map((d) => [d.id, d]));
+        return [...all.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 60);
+      },
       // 把某個標籤從這款遊戲整個拿掉（所有人留的都刪）
       async purge(codes, text) {
         const docs = await load(codes);
@@ -170,6 +190,40 @@
         return tally(next, user && user.uid);
       },
       forget: () => cache.clear(),
+      // ── 全站設定與單款遊戲的標記：所有人讀得到，只有管理者改得動 ──
+      async getSite() {
+        const rows = await call(`${db}/v1/${root}:batchGet?key=${apiKey}`, { documents: [`${root}/config/${SITE}`, `${root}/config/${GAMES}`] });
+        const out = {};
+        for (const { found } of rows || []) if (found) out[found.name.split('/').pop()] = dec({ mapValue: { fields: found.fields } });
+        return { site: out[SITE] || {}, games: (out[GAMES] && out[GAMES].g) || {} }; // 還沒設定過就是空的
+      },
+      // 只改有給的那幾項，其他設定不動
+      setSite: (patch) => commit([{
+        update: { name: `${root}/config/${SITE}`, fields: enc(patch).mapValue.fields },
+        updateMask: { fieldPaths: Object.keys(patch) },
+        updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
+      }]),
+      // changes：{ 遊戲代碼: 標記內容，或 null（拿掉） }，沒提到的遊戲不動
+      setGames: (changes) => commit([{
+        update: { name: `${root}/config/${GAMES}`, fields: { g: enc(Object.fromEntries(Object.entries(changes).filter(([, v]) => v))) } },
+        updateMask: { fieldPaths: Object.keys(changes).map((k) => 'g.' + k) },
+        updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
+      }]),
+      // ── 管理員名單：已經是管理員的裝置才讀得到、改得動 ──
+      async admins() {
+        const j = await call(`${db}/v1/${root}/admins?pageSize=100&key=${apiKey}`, null, await bearer(), 'GET');
+        return ((j && j.documents) || []).map((d) => {
+          const id = d.name.split('/').pop();
+          const v = dec({ mapValue: { fields: d.fields || {} } });
+          return { uid: id, note: typeof v.note === 'string' ? v.note : '', at: d.createTime || '', me: !!user && id === user.uid };
+        });
+      },
+      addAdmin: async (uid, note) => commit([{
+        update: { name: `${root}/admins/${uid}`, fields: enc({ note, by: (await signIn()).uid }).mapValue.fields },
+        updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
+        currentDocument: { exists: false },
+      }]),
+      removeAdmin: (uid) => commit([{ delete: `${root}/admins/${uid}` }]),
     };
   }
 

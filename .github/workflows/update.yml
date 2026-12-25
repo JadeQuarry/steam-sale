@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'update＝更新資料並發布網站；probe＝只檢查各資料來源連不連得上'
+        description: 'update＝更新資料並發布網站；probe＝只檢查各資料來源連不連得上；rules＝測試資料庫的安全規則'
         type: choice
-        options: [update, probe]
+        options: [update, probe, rules]
         default: update
       args:
         description: '進階參數（平常留空）'

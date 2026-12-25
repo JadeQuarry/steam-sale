@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 由 .github/workflows/update.yml 呼叫，每次更新實際要做的事都在這裡。
-# 環境變數：MODE（update 或 probe）、ARGS（臨時調整上限，例如 FETCH_MINUTES=30）、GITHUB_TOKEN。
+# 環境變數：MODE（update、probe 或 rules）、ARGS（臨時調整上限，例如 FETCH_MINUTES=30）、GITHUB_TOKEN。
 set -uo pipefail
 
 MODE="${MODE:-update}"
@@ -55,6 +55,13 @@ trap finish EXIT
 TICK=$!
 
 say "開始：$(date -u +%FT%TZ)　event=${GITHUB_EVENT_NAME:-local}　mode=$MODE　run=${GITHUB_RUN_ID:-}　sha=${GITHUB_SHA:-}"
+
+if [ "$MODE" = rules ]; then
+  say ""
+  say "── 測試資料庫的安全規則 ──"
+  node scripts/ci/check-rules.mjs 2>&1 | tee -a "$LOG"
+  exit "${PIPESTATUS[0]}"
+fi
 
 # 排程的例行更新不做來源檢查；手動執行或程式有更動時才做。
 if [ "$MODE" = probe ] || [ "${GITHUB_EVENT_NAME:-}" != schedule ]; then
