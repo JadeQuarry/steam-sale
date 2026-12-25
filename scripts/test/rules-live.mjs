@@ -2,6 +2,9 @@
 // 由 scripts/ci/check-rules.mjs 啟動模擬器後執行，不會碰到真正的資料庫。
 import assert from 'node:assert/strict';
 import '../../site/tags.js';
+import '../../site/push.js';
+import { loadKeys, open } from '../lib/push.mjs';
+import { reader, readList } from '../lib/notify.mjs';
 
 const PID = 'demo-ssshop';
 const AUTH = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com';
@@ -116,5 +119,44 @@ await ok('Steam 遊戲的標籤留得了，管理員只列出這個網站的、�
   assert.deepEqual((await boss.recent('est')).map((x) => [x.g, x.t]), [['est5s3k', ['適合聚會']]]);
   assert.deepEqual(await boss.purge(['est5s3k'], '適合聚會'), []);
   assert.deepEqual(await guest.list(['est5s3k']), []);
+});
+
+// ── 收藏特價通知的登記 ──
+const KEYS = loadKeys('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw.q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94'); // 只有測試用
+const readAll = () => readList({ apiKey: 'fake', projectId: PID, db: DB }, reader(fetch, 0));
+const pc = `pc_${uid(bad)}`;
+const sw = `sw_${uid(bad)}`;
+await ok('手機加密後登記、改登記，發通知的程式不用登入就讀得到、解得開', async () => {
+  assert.deepEqual(await readAll(), []);
+  await bad.putPush(pc, await globalThis.SSPush.seal(KEYS.boxPub, pc, { f: [1] }));
+  await bad.putPush(pc, await globalThis.SSPush.seal(KEYS.boxPub, pc, { f: [1, 2] }));
+  await bad.putPush(sw, 'x'.repeat(16000));
+  const list = await readAll();
+  assert.deepEqual(list.map((x) => x.id), [pc, sw]);
+  assert.deepEqual(open(KEYS, pc, list[0].d), { f: [1, 2] });
+  assert.ok(Date.parse(list[0].at) > Date.now() - 600000);
+});
+await ok('擋下：登記到別人的編號、不認得的開頭、內容太長；管理員也動不了別人的', async () => {
+  for (const [who, id, d] of [[bad, `pc_${uid(phone)}`, 'x'], [bad, `xx_${uid(bad)}`, 'x'], [bad, uid(bad), 'x'], [bad, pc, 'x'.repeat(16001)], [boss, pc, 'x']]) await assert.rejects(who.putPush(id, d), { kind: 'denied' }, id);
+  for (const who of [boss, phone]) await assert.rejects(who.dropPush(pc), { kind: 'denied' });
+});
+await denied('沒有身分就登記', () => raw(':commit', set('push/' + pc, { d: str('x') })));
+await denied('登記裡多塞欄位', () => raw(':commit', set('push/' + pc, { d: str('x'), z: str('y') }), bad));
+await denied('登記的時間自己填', () => raw(':commit', set('push/' + pc, { d: str('x'), at: { timestampValue: '2099-01-01T00:00:00Z' } }, null), bad));
+await denied('登記內容不是文字', () => raw(':commit', set('push/' + pc, { d: { integerValue: '1' } }), bad));
+await denied('一次讀超過 300 筆登記', () => raw(':runQuery', { structuredQuery: { from: [{ collectionId: 'push' }], limit: 301 } }));
+await denied('讀登記時不設上限', () => raw(':runQuery', { structuredQuery: { from: [{ collectionId: 'push' }] } }));
+await ok('超過一頁也讀得完，沒有重複或漏掉', async () => {
+  const ids = Array.from({ length: 305 }, (_, i) => `pc_A${String(i).padStart(4, '0')}`);
+  const r = await fetch(`${DB}/v1/${ROOT}:commit`, { method: 'POST', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' }, body: JSON.stringify({ writes: ids.map((id) => ({ update: { name: `${ROOT}/push/${id}`, fields: { d: str('x') } } })) }) });
+  assert.equal(r.status, 200);
+  const got = (await readAll()).map((x) => x.id);
+  assert.equal(got.length, 307);
+  assert.deepEqual(new Set(got), new Set([...ids, pc, sw]));
+});
+await ok('關閉通知會刪掉自己的登記', async () => {
+  await bad.dropPush(pc);
+  await bad.dropPush(sw);
+  assert.equal((await readAll()).length, 305);
 });
 console.log(`\n全部通過：${n} 項`);

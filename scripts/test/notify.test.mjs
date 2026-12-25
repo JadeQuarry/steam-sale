@@ -1,0 +1,345 @@
+// 收藏特價通知：用假的資料庫、假的網站資料、假的手機跑完整流程，不會連網。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { loadKeys, open } from '../lib/push.mjs';
+import { run } from '../lib/notify.mjs';
+import '../../site/push.js';
+
+const { seal } = globalThis.SSPush;
+const KEYS = loadKeys('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw.q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94');
+const CFG = { apiKey: 'k', projectId: 'demo', push: { sign: KEYS.signPub, box: KEYS.boxPub } };
+const NOW = new Date('2026-12-26T01:00:00Z'); // 台灣早上九點
+const S = NOW / 1000;
+const DAY = 86400;
+const END = Date.parse('2027-01-04T18:00:00Z') / 1000; // 台灣 1/5 凌晨兩點
+
+// 假手機：能收通知，也能把內容解開來看
+class Phone {
+  constructor(name) {
+    this.endpoint = `https://web.push.apple.com/${name}`;
+    this.dh = crypto.createECDH('prime256v1');
+    this.dh.generateKeys();
+    this.auth = crypto.randomBytes(16);
+    this.got = [];
+    this.status = 201;
+  }
+  get keys() { return { endpoint: this.endpoint, p256dh: this.dh.getPublicKey().toString('base64url'), auth: this.auth.toString('base64url') }; }
+  receive(body) {
+    if (this.status !== 201) return this.status;
+    const kdf = (ikm, salt, info, n) => Buffer.from(crypto.hkdfSync('sha256', ikm, salt, info, n));
+    const [salt, pub] = [body.subarray(0, 16), body.subarray(21, 86)];
+    const ikm = kdf(this.dh.computeSecret(pub), this.auth, Buffer.concat([Buffer.from('WebPush: info\0'), this.dh.getPublicKey(), pub]), 32);
+    const d = crypto.createDecipheriv('aes-128-gcm', kdf(ikm, salt, 'Content-Encoding: aes128gcm\0', 16), kdf(ikm, salt, 'Content-Encoding: nonce\0', 12));
+    d.setAuthTag(body.subarray(-16));
+    const m = JSON.parse(Buffer.concat([d.update(body.subarray(86, -16)), d.final()]).subarray(0, -1));
+    assert.equal(m.web_push, 8030, '新版 iPhone 認得的格式');
+    assert.ok(body.length < 4096);
+    this.got.push(m.notification);
+    return 201;
+  }
+  take() { return this.got.splice(0).map((n) => ({ t: n.title, b: n.body, u: n.navigate })); }
+}
+
+// 假的世界：pc＝{ 編號: { n, tw: [現價, 原價, 折扣, 截止] 或 [定價], f } }；sw＝{ 代碼: { n, c: { 地區: [原價, 特價, 截止] } } 或 { r: 新代碼 } }
+class World {
+  constructor() {
+    this.docs = new Map();
+    this.phones = new Map();
+    this.config = {};
+    this.down = new Set();
+    this.pc = {};
+    this.sw = {};
+    this.lines = [];
+    this.state = {};
+    this.fetch = this.fetch.bind(this);
+  }
+  async add(id, phone, f, { k = {}, at = '2026-12-25T00:00:00Z', box = KEYS.boxPub, u = 'dev-' + id } = {}) {
+    this.phones.set(phone.endpoint, phone);
+    this.docs.set(id, { d: await seal(box, id, { s: phone.keys, f, k, u }), at });
+  }
+  async fetch(url, o = {}) {
+    const json = (x) => new Response(JSON.stringify(x), { status: 200 });
+    const u = new URL(url);
+    if (this.phones.has(url)) return new Response(null, { status: this.phones.get(url).receive(Buffer.from(o.body)) });
+    if ([...this.down].some((x) => url.includes(x))) return new Response('x', { status: 500 });
+    if (u.pathname.endsWith(':runQuery')) {
+      const q = JSON.parse(o.body).structuredQuery;
+      assert.ok(q.limit <= 300);
+      const after = q.startAt ? q.startAt.values[0].referenceValue.split('/').pop() : '';
+      const rows = [...this.docs].sort(([a], [b]) => (a < b ? -1 : 1)).filter(([id]) => id > after).slice(0, q.limit);
+      return json(rows.length ? rows.map(([id, x]) => ({ document: { name: `projects/demo/databases/(default)/documents/push/${id}`, fields: { d: { stringValue: x.d }, at: { timestampValue: x.at } } } })) : [{ readTime: 'x' }]);
+    }
+    if (u.pathname.endsWith(':batchGet')) {
+      const enc = (v) => (typeof v === 'string' ? { stringValue: v } : typeof v === 'number' ? { integerValue: String(v) } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } });
+      return json(JSON.parse(o.body).documents.map((name) => { const v = this.config[name.split('/').pop()]; return v ? { found: { name, fields: enc(v).mapValue.fields } } : { missing: name }; }));
+    }
+    const m = u.pathname.match(/^\/(steam|eshop)-sale\/data\/(.+)$/);
+    if (!m) return new Response('x', { status: 404 });
+    if (m[1] === 'steam') {
+      if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), home: 'TW', shards: 4, countries: [{ cc: 'HK', div: 100, ok: true }, { cc: 'TW', div: 1, ok: true }] });
+      const n = Number(m[2].match(/cmp\/(\d+)\.json/)[1]);
+      const E = [];
+      const G = {};
+      for (const [id, g] of Object.entries(this.pc)) {
+        if (Math.floor(id / 10) % 4 !== n) continue;
+        const p = g.tw && g.tw.length > 1 ? [...g.tw.slice(0, 3), E.push(g.tw[3]) - 1] : g.tw;
+        G[id] = { n: g.n, f: g.f || 0, p: [[9900, 19900, 50, E.push(END) - 1], ...(p ? [p] : [])] };
+      }
+      return json({ E, G });
+    }
+    const shard = (key, n) => [...key].reduce((x, ch) => (x * 31 + ch.charCodeAt(0)) >>> 0, 0) % n;
+    if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), shards: 4, rates: { TWD: 1, HKD: 4, JPY: 0.2, USD: 32 }, countries: [{ cc: 'TW', name: '台灣', cur: 'TWD' }, { cc: 'HK', name: '香港', cur: 'HKD' }, { cc: 'JP', name: '日本', cur: 'JPY' }, { cc: 'US', name: '美國', cur: 'USD' }] });
+    const n = Number(m[2].match(/cmp\/(\d+)\.json/)[1]);
+    return json(Object.fromEntries(Object.entries(this.sw).filter(([k]) => shard(k, 4) === n).map(([k, g]) => [k, g.r ? g : { n: g.n, c: Object.fromEntries(Object.entries(g.c).map(([cc, [reg, sale, end]]) => [cc, [parseInt(k, 36), reg, sale || 0, end || 0]])) }])));
+  }
+  async go(now = NOW, opt = {}) {
+    const next = await run({ keys: KEYS, cfg: CFG, fetch: this.fetch, state: this.state, now, wait: 0, log: (x) => this.lines.push(x), ...opt });
+    if (next) this.state = JSON.parse(JSON.stringify(next));
+    return next;
+  }
+}
+const later = (days) => new Date(+NOW + days * DAY * 1000);
+
+test('手機加密、程式解密；換了文件編號就解不開', async () => {
+  const data = { s: { endpoint: 'https://web.push.apple.com/a' }, f: [1145350, '中文'], k: {} };
+  const d = await seal(KEYS.boxPub, 'pc_U1', data);
+  assert.deepEqual(open(KEYS, 'pc_U1', d), data);
+  assert.throws(() => open(KEYS, 'pc_U2', d));
+});
+
+test('剛開啟：只傳一則確認，說現在有幾款在特價；不會把已經在特價的一款款重報', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  w.pc = { 10: { n: '甲', tw: [70, 100, 30, END] }, 20: { n: '乙', tw: [100] }, 30: { n: '丙', tw: [50, 100, 50, END] } };
+  await w.add('pc_U1', p, [10, 20, 30]);
+  await w.go();
+  assert.deepEqual(p.take(), [{ t: '特價通知已開啟', b: '收藏的 3 款裡，現在有 2 款正在特價。之後有遊戲開始特價，會在這裡通知你。', u: 'https://jadequarry.github.io/steam-sale/#fav' }]);
+  await w.go(later(1));
+  assert.deepEqual(p.take(), [], '隔天沒有新的特價就不吵');
+});
+
+test('SSShop PC：開始特價通知一次，同一波不重複；結束後再特價會再通知', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  w.pc = { 1145350: { n: 'Hades II', tw: [646] }, 20: { n: '乙', tw: [100] } };
+  await w.add('pc_U1', p, [1145350, 20]);
+  await w.go();
+  p.take();
+  w.pc[1145350].tw = [452, 646, 30, END];
+  await w.go(later(1));
+  assert.deepEqual(p.take(), [{ t: 'Hades II　−30%', b: 'NT$452（原價 NT$646），1/5 02:00 截止', u: 'https://jadequarry.github.io/steam-sale/#g/1145350' }]);
+  await w.go(later(2));
+  await w.go(later(3));
+  assert.deepEqual(p.take(), []);
+  w.pc[1145350].tw = [646];
+  await w.go(later(4));
+  w.pc[1145350].tw = [323, 646, 50, 0];
+  await w.go(later(5));
+  assert.deepEqual(p.take().map((x) => [x.t, x.b]), [['Hades II　−50%', 'NT$323（原價 NT$646）']]);
+  // 截止時間過了、資料還沒更新：不算特價
+  w.pc[20].tw = [50, 100, 50, S + 100];
+  await w.go(later(6));
+  assert.deepEqual(p.take(), []);
+});
+
+test('限時免費寫成免費；一次超過三款就合成一則', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  for (let i = 1; i <= 6; i++) w.pc[i * 10] = { n: `遊戲${i}`, tw: [100] };
+  await w.add('pc_U1', p, [10, 20, 30, 40, 50, 60]);
+  await w.go();
+  p.take();
+  w.pc[10].tw = [0, 100, 100, END];
+  await w.go(later(1));
+  assert.deepEqual(p.take().map((x) => [x.t, x.b]), [['遊戲1　限時免費', '現在領取就是你的（原價 NT$100），1/5 02:00 截止']]);
+  for (let i = 2; i <= 6; i++) w.pc[i * 10].tw = [100 - i * 10, 100, i * 10, END];
+  await w.go(later(2));
+  assert.deepEqual(p.take(), [{ t: '收藏的 5 款開始特價', b: '遊戲6 −60%、遊戲5 −50%、遊戲4 −40%、遊戲3 −30% 等', u: 'https://jadequarry.github.io/steam-sale/#fav' }]);
+});
+
+test('加收藏時就已經在特價的不通知；之後結束又開始就會', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  w.pc = { 10: { n: '甲', tw: [100] }, 20: { n: '乙', tw: [50, 100, 50, END] } };
+  await w.add('pc_U1', p, [10]);
+  await w.go();
+  p.take();
+  await w.add('pc_U1', p, [10, 20], { k: { 20: S + 3600 } });
+  await w.go(later(1));
+  assert.deepEqual(p.take(), []);
+  w.pc[20].tw = [100];
+  await w.go(later(2));
+  w.pc[20].tw = [40, 100, 60, END];
+  await w.go(later(3));
+  assert.deepEqual(p.take().map((x) => x.t), ['乙　−60%']);
+});
+
+test('SSShop（Switch）：寫最便宜的地區；別區更便宜時再通知一次，比較貴的不吵', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  const c = { TW: [1000], HK: [250], JP: [5500], US: [30] };
+  w.sw = { h1: { n: ['', '薩爾達'], c }, old: { r: 'h1' }, e9: { n: ['別款'], c: { US: [20] } } };
+  await w.add('sw_U1', p, ['old', 'e9']); // 舊代碼會轉到新的
+  await w.go();
+  assert.equal(p.take()[0].b, '收藏的 2 款現在都沒有特價，開始特價時會在這裡通知你。');
+  c.US = [30, 24, END];
+  c.HK = [250, 220, END];
+  await w.go(later(1));
+  assert.deepEqual(p.take(), [{ t: '薩爾達　−20%', b: '美國約 NT$768（原價約 NT$960），1/5 02:00 截止。另外 1 區也開始特價', u: 'https://jadequarry.github.io/eshop-sale/#g/h1' }]);
+  c.TW = [1000, 900, END]; // 比美國貴：不通知
+  await w.go(later(2));
+  assert.deepEqual(p.take(), []);
+  c.JP = [5500, 2750, END]; // 變成最便宜：通知
+  await w.go(later(3));
+  assert.deepEqual(p.take().map((x) => [x.t, x.b]), [['薩爾達　−50%', '日本約 NT$550（原價約 NT$1,100），1/5 02:00 截止']]);
+  c.JP = [5500]; // 日本結束，其他早就在特價：不是新的，不通知
+  await w.go(later(4));
+  assert.deepEqual(p.take(), []);
+});
+
+test('特價的地區不是最便宜的：還是通知，並寫出目前最便宜的是哪一區', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  const c = { TW: [1000], JP: [2000] };
+  w.sw = { h1: { n: ['甲'], c } };
+  await w.add('sw_U1', p, ['h1']);
+  await w.go();
+  p.take();
+  c.TW = [1000, 800, END];
+  await w.go(later(1));
+  assert.deepEqual(p.take().map((x) => x.b), ['台灣 NT$800（原價 NT$1,000），1/5 02:00 截止。目前最便宜的是日本，約 NT$400']);
+});
+
+test('管理員隱藏的、關掉成人向時的成人向遊戲，不會出現在通知裡', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  const q = new Phone('b');
+  w.pc = { 730: { n: '藏起來', tw: [1, 2, 50, END] }, 10: { n: '成人', tw: [1, 2, 50, END], f: 64 }, 20: { n: '普通', tw: [1, 2, 50, END] } };
+  w.sw = { h1: { n: ['藏'], c: { TW: [2, 1, END] } }, h2: { n: ['普'], c: { TW: [2, 1, END] } } };
+  w.config = { pcsite: { off: ['adult'] }, pcgames: { g: { estka: { n: 'x', h: 1 } } }, games: { g: { e5: { n: 'x', h: 1, k: ['h1', 'e5'] } } } };
+  await w.add('pc_U1', p, [730, 10, 20]);
+  await w.add('sw_U1', q, ['h1', 'h2']);
+  await w.go();
+  assert.match(p.take()[0].b, /^收藏的 1 款裡，現在有 1 款/);
+  assert.match(q.take()[0].b, /^收藏的 1 款裡，現在有 1 款/);
+});
+
+test('半夜不發，等到早上；手動執行不受限制', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  w.pc = { 10: { n: '甲', tw: [100] } };
+  await w.add('pc_U1', p, [10]);
+  for (const t of ['2026-12-25T18:40:00Z', '2026-12-25T14:10:00Z', '2026-12-26T00:20:00Z']) assert.equal(await w.go(new Date(t)), null);
+  assert.deepEqual([p.take(), w.state], [[], {}]);
+  assert.ok(await w.go(new Date('2026-12-26T00:53:00Z')), '台灣早上 8:53');
+  assert.equal(p.take().length, 1);
+  assert.ok(await w.go(new Date('2026-12-25T18:40:00Z'), { force: true }));
+});
+
+test('送不出去：下次再試；已經失效的不再送；別人的手機照常收到', async () => {
+  const w = new World();
+  const [p, q] = [new Phone('a'), new Phone('b')];
+  w.pc = { 10: { n: '甲', tw: [100] } };
+  await w.add('pc_U1', p, [10]);
+  await w.add('pc_U2', q, [10]);
+  await w.go();
+  p.take();
+  q.take();
+  w.pc[10].tw = [50, 100, 50, END];
+  p.status = 503;
+  await w.go(later(1));
+  assert.equal(q.take().length, 1);
+  p.status = 201;
+  await w.go(later(1.2));
+  assert.deepEqual([p.take().map((x) => x.t), q.take()], [['甲　−50%'], []]);
+  p.status = 410;
+  w.pc[10].tw = [100];
+  await w.go(later(2));
+  w.pc[10].tw = [50, 100, 50, END];
+  await w.go(later(3));
+  p.status = 201;
+  await w.go(later(4));
+  assert.deepEqual(p.take(), [], '失效的位址記下來，不再送');
+});
+
+test('網站資料讀不到：這次跳過，恢復後不會把舊的特價重報', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  const q = new Phone('b');
+  w.pc = { 10: { n: '甲', tw: [50, 100, 50, END] } };
+  w.sw = { h1: { n: ['乙'], c: { TW: [2, 1, END] } } };
+  await w.add('pc_U1', p, [10]);
+  await w.add('sw_U1', q, ['h1']);
+  await w.go();
+  p.take();
+  q.take();
+  w.down.add('/steam-sale/data/');
+  await w.go(later(1));
+  w.down.clear();
+  await w.go(later(2));
+  assert.deepEqual([p.take(), q.take()], [[], []]);
+  // 資料裡有一款壞掉：整個網站先跳過，一則都不發，修好後再發
+  const r = new Phone('c');
+  w.sw.h2 = { n: ['丙'], c: { TW: [2] } };
+  await w.add('sw_A0', r, ['h2']);
+  await w.go(later(3));
+  r.take();
+  w.sw.h2.c = { TW: [2, 1, END] };
+  w.sw.h1.n = null;
+  await w.go(later(4));
+  assert.deepEqual([q.take(), r.take()], [[], []]);
+  w.sw.h1.n = ['乙'];
+  await w.go(later(5));
+  assert.deepEqual([q.take(), r.take().map((x) => x.t)], [[], ['丙　−50%']]);
+  w.down.add(':runQuery');
+  await assert.rejects(w.go(later(6)), /登記名單/);
+});
+
+test('同一台裝置重複登記只發一次；亂填的、解不開的、位址不對的都略過', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  w.pc = { 10: { n: '甲', tw: [100] } };
+  await w.add('pc_U1', p, [10], { at: '2026-12-01T00:00:00Z' });
+  await w.add('pc_U2', p, [10], { at: '2026-12-20T00:00:00Z' });
+  w.docs.set('pc_U3', { d: 'abc', at: '' });
+  w.docs.set('xx_U4', { d: 'abc', at: '' });
+  const evil = new Phone('z');
+  evil.endpoint = 'https://example.com/steal';
+  await w.add('pc_U5', evil, [10]);
+  await w.add('pc_U6', new Phone('c'), { length: 9 });
+  await w.go();
+  assert.equal(p.take().length, 1);
+  assert.equal(evil.got.length, 0);
+});
+
+test('手機換了通知位址或身分：不會重新打招呼，也不會把通知過的再報一次', async () => {
+  const w = new World();
+  const [p, q] = [new Phone('a'), new Phone('b')];
+  w.pc = { 10: { n: '甲', tw: [50, 100, 50, END] }, 20: { n: '乙', tw: [100] } };
+  await w.add('pc_U1', p, [10, 20], { u: 'same' });
+  await w.go();
+  p.take();
+  await w.add('pc_U1', q, [10, 20], { u: 'same' }); // 位址換了
+  await w.go(later(1));
+  await w.add('pc_U2', q, [10, 20], { u: 'same', at: '2026-12-28T00:00:00Z' }); // 身分也換了，舊的那筆還在
+  await w.go(later(2));
+  assert.deepEqual([p.take(), q.take()], [[], []]);
+  w.pc[20].tw = [80, 100, 20, END];
+  await w.go(later(3));
+  assert.deepEqual(q.take().map((x) => x.t), ['乙　−20%'], '只發一次，發到新的位址');
+  await w.add('pc_U2', q, [10, 20], { u: 'again', at: '2026-12-29T00:00:00Z' }); // 關掉再開
+  await w.go(later(4));
+  assert.deepEqual(q.take().map((x) => x.t), ['特價通知已開啟']);
+});
+
+test('公開的紀錄和狀態檔裡，看不到位址、裝置代碼、收藏了什麼', async () => {
+  const w = new World();
+  const p = new Phone('SECRETPATH');
+  w.pc = { 1145350: { n: 'Hades II', tw: [452, 646, 30, END] } };
+  await w.add('pc_UIDUIDUID', p, [1145350], { u: 'RANDOMCODE' });
+  await w.go();
+  const all = w.lines.join('\n') + JSON.stringify(w.state);
+  for (const x of ['SECRETPATH', 'UIDUIDUID', 'RANDOMCODE', '1145350', 'Hades']) assert.ok(!all.includes(x), x);
+  assert.ok(w.lines.some((x) => x.includes('SSShop PC') && x.includes('1')), w.lines.join('\n'));
+});
