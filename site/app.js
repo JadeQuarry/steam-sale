@@ -298,6 +298,7 @@
   function dislike(id, title, f) {
     const wasFav = S.favs.delete(id);
     if (wasFav) store.set('fav', [...S.favs]);
+    if (wasFav) favChanged(id);
     if (!nopeIds.has(id)) S.nopes.push({ id, t: title, ...(f & F.ADULT ? { x: 1 } : {}) });
     saveNope();
     redrawList();
@@ -311,10 +312,19 @@
   const nopeBtn = (id, title, cls, f) =>
     h('button', { type: 'button', class: cls, title: '不喜歡，不再顯示這款遊戲', 'aria-label': `不喜歡「${title}」，不再顯示`, onclick: (ev) => { ev.stopPropagation(); if (cls.includes('icon-btn')) closeGame(); dislike(id, title, f); } }, svg(NOPE));
 
+  // 收藏特價通知（push.js）。收藏有變動，登記的清單也跟著更新；加收藏時就已經在特價的要記下來，免得又通知一次
+  let PUSH = null;
+  async function favChanged(id) {
+    if (!PUSH || PUSH.state() !== 'on') return;
+    const e = S.favs.has(id) ? await getEntry(id).catch(() => null) : null;
+    if (e && (homeRow(e) || {}).sale) PUSH.know(id);
+    PUSH.sync();
+  }
   function toggleFav(id) {
     if (S.favs.has(id)) S.favs.delete(id);
     else S.favs.add(id);
     store.set('fav', [...S.favs]);
+    favChanged(id);
     const on = S.favs.has(id);
     document.querySelectorAll(`[data-fav="${id}"]`).forEach((b) => {
       b.setAttribute('aria-pressed', String(on));
@@ -1162,7 +1172,7 @@
   async function renderFav() {
     const view = $('#view');
     const ids = [...S.favs].filter((id) => !nopeIds.has(id));
-    const empty = () => view.replaceChildren(h('p', { class: 'state' }, h('b', null, '還沒有收藏的遊戲'), '在清單或遊戲頁面按星號就會收進這裡，之後打開就能看到它們有沒有特價。'), nopeSection());
+    const empty = () => view.replaceChildren(PUSH && PUSH.state() === 'on' ? PUSH.box() : '', h('p', { class: 'state' }, h('b', null, '還沒有收藏的遊戲'), '在清單或遊戲頁面按星號就會收進這裡，之後打開就能看到它們有沒有特價。'), nopeSection());
     if (!ids.length) return empty();
     view.replaceChildren(h('p', { class: 'state', text: '正在整理收藏的遊戲…' }));
     const all = await Promise.all(ids.map(async (id) => ({ id, e: await getEntry(id).catch(() => undefined) })));
@@ -1175,6 +1185,7 @@
     const n = list.filter((x) => pct(x)).length;
     view.replaceChildren(
       h('p', { class: 'count', text: `收藏 ${list.length} 款，${n ? `其中 ${n} 款台灣區正在特價` : '目前都沒有特價'}` }),
+      PUSH ? PUSH.box() : '',
       h('div', { class: 'rowlist' }, list.map(({ id, e, home }) => {
         if (!e) return h('div', { class: 'card' }, h('div', { class: 'result' }, h('span', { class: 'title', text: `編號 ${id} 目前沒有資料` }), h('span', { class: 'meta', text: '可能已下架，或暫時讀不到。按右邊星號可以移除。' })), starBtn(id, 'star'));
         return resultRow({ id, n: e.n, e: e.e || '', r: e.r, q: e.q, f: e.f, img: e.i, now: home ? home.now : e.f & F.FREE ? 0 : -1, reg: home ? home.reg : 0, pct: home ? home.pct : 0, end: home ? home.end : 0 });
@@ -1486,10 +1497,16 @@
           m.free ? h('li', null, '「免費」最上面可以換成「限時免費」：平常要錢、暫時免費的遊戲。有的領了就是你的，「免費週末」只能玩到截止。有這種遊戲時，底下的「免費」會出現紅點。') : null,
           h('li', null, '點任何一款遊戲：「價格」是台灣現價、最低紀錄與各地區對照；「語言」分介面、語音、字幕；「評論」是 Steam 好評率' + (siteOn('tags') ? '、玩家標籤' : '') + '與外部評價；「資訊」是廠商、標籤、Steam Deck 等；「畫面」是預告片與截圖。'),
           h('li', null, '「搜尋比價」：沒在特價的遊戲也查得到。'),
-          h('li', null, '星號：收藏想買的遊戲，之後在「收藏」看有沒有特價。只存在這台裝置的瀏覽器裡。'),
+          h('li', null, '星號：收藏想買的遊戲，之後在「收藏」看有沒有特價。只存在這台裝置的瀏覽器裡' + (PUSH ? '，開啟通知的話例外' : '') + '。'),
           h('li', null, '圓圈加斜線：不喜歡這款遊戲，之後在特價、搜尋、收藏都不再出現；到「收藏」頁最下面可以恢復。同樣只存在這台裝置。'),
           siteOn('adult') ? h('li', null, '「隱藏成人向」：預設開啟，依 Steam 官方的成人內容標示與站長的標記判斷。') : null,
           h('li', null, '想像 app 一樣開啟：iPhone、iPad 用 Safari 開這個網頁，按「分享」再選「加入主畫面」。'))),
+      !PUSH ? null : h('section', null, h('h2', null, '特價通知'),
+        h('ul', null,
+          h('li', null, '在「收藏」頁最上面按「開啟通知」。收藏的遊戲在台灣區開始特價時，會跳出遊戲名稱、折扣、價格和截止時間，點了就打開那款遊戲。'),
+          h('li', null, 'iPhone、iPad 要先把這個網頁加入主畫面，再從那個圖示打開來按。每台裝置要各自開啟。'),
+          h('li', null, '每天早上、下午、傍晚各檢查一次，每款遊戲每一波特價只通知一次。同時超過三款就合成一則。晚上 10 點到早上 8 點半不發，等早上再一起通知。'),
+          h('li', null, '開啟後，這台裝置的收藏清單和通知位址會加密存到資料庫，只有發通知的程式解得開。按「關閉」就會刪掉。'))),
       h('section', null, h('h2', null, '標籤的意思'),
         h('ul', null,
           !siteOn('zh') ? null : h('li', null, h('span', { class: 'tag zh', text: '繁中' }), ' 有繁體中文。　', h('span', { class: 'tag zh maybe', text: '簡中' }), ' 只有簡體中文。'),
@@ -1576,6 +1593,8 @@
     showUpdated();
     showAdminTab();
     showNotice();
+    const T = playerTags();
+    if (T && T.putPush && SSSHOP_CONFIG.push) PUSH = SSPush.create({ site: 'pc', name: 'SSShop PC', keys: SSSHOP_CONFIG.push, store, db: T, h, favs: () => [...S.favs].filter((id) => !nopeIds.has(id)) });
     // 全站設定：第一次來的人先等一下設定（最多 2 秒，同時先讀清單）再顯示；來過的人先照上次的顯示，讀到新設定有變再重畫
     const fresh = store.get('site', null) === null;
     const site = loadSite();
@@ -1595,6 +1614,7 @@
     refreshDots();
     if (S.meta.free && S.meta.free.gifts + S.meta.free.weeks > 0) loadFree().then(refreshGiftDot, () => {}); // 有限時免費才先讀，好亮紅點
     ready = true;
+    if (PUSH) PUSH.start();
     // 網頁一直開著沒關（例如加到主畫面的）：切回來時，超過三分鐘就重讀一次設定
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;

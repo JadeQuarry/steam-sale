@@ -61,7 +61,10 @@ class World {
   async fetch(url, o = {}) {
     const json = (x) => new Response(JSON.stringify(x), { status: 200 });
     const u = new URL(url);
-    if (this.phones.has(url)) return new Response(null, { status: this.phones.get(url).receive(Buffer.from(o.body)) });
+    if (this.phones.has(url)) {
+      const status = this.phones.get(url).receive(Buffer.from(o.body));
+      return new Response(status === 201 ? null : JSON.stringify({ reason: 'SomeReason', url }), { status });
+    }
     if ([...this.down].some((x) => url.includes(x))) return new Response('x', { status: 500 });
     if (u.pathname.endsWith(':runQuery')) {
       const q = JSON.parse(o.body).structuredQuery;
@@ -248,8 +251,11 @@ test('送不出去：下次再試；已經失效的不再送；別人的手機�
   q.take();
   w.pc[10].tw = [50, 100, 50, END];
   p.status = 503;
+  w.lines = [];
   await w.go(later(1));
   assert.equal(q.take().length, 1);
+  assert.ok(w.lines.some((x) => x.includes('web.push.apple.com 回覆 HTTP 503 SomeReason')), w.lines.join('\n'));
+  assert.ok(!w.lines.join().includes(p.endpoint));
   p.status = 201;
   await w.go(later(1.2));
   assert.deepEqual([p.take().map((x) => x.t), q.take()], [['甲　−50%'], []]);

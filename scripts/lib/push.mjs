@@ -65,8 +65,19 @@ export function authorize(keys, endpoint, { contact, now = Math.floor(Date.now()
   return `vapid t=${text}.${b64(crypto.sign('sha256', Buffer.from(text), { key: keys.sign, dsaEncoding: 'ieee-p1363' }))}, k=${keys.signPub}`;
 }
 
+// 蘋果規定簽章不要一直換新，所以同一次執行裡，同一家推播服務共用一張
+const signed = new WeakMap();
+function pass(keys, endpoint, contact) {
+  if (!signed.has(keys)) signed.set(keys, new Map());
+  const mine = signed.get(keys);
+  const { origin } = new URL(endpoint);
+  if (!mine.has(origin)) mine.set(origin, authorize(keys, endpoint, { contact }));
+  return mine.get(origin);
+}
+
 // 送一則通知。回傳 ok＝送到推播服務了；gone＝這個登記已經失效，不用再送；retry＝這次沒成功，下次再試
-export async function send(keys, sub, message, { fetch: f = fetch, contact, ttl = 43200 }) {
+// note 會收到沒成功的原因，只有服務的名稱和代碼，沒有位址
+export async function send(keys, sub, message, { fetch: f = fetch, contact, ttl = 43200, note = () => {} }) {
   let body;
   try {
     body = encrypt(sub, JSON.stringify(message));
@@ -76,10 +87,14 @@ export async function send(keys, sub, message, { fetch: f = fetch, contact, ttl 
   try {
     const r = await f(sub.endpoint, {
       method: 'POST', body, redirect: 'manual', signal: AbortSignal.timeout(20000),
-      headers: { authorization: authorize(keys, sub.endpoint, { contact }), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: String(ttl), urgency: 'high' },
+      headers: { authorization: pass(keys, sub.endpoint, contact), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: String(ttl), urgency: 'high' },
     });
-    return r.status >= 200 && r.status < 300 ? 'ok' : r.status === 404 || r.status === 410 ? 'gone' : 'retry';
+    if (r.status >= 200 && r.status < 300) return 'ok';
+    const why = await r.json().then((j) => String(j.reason || '').replace(/\W/g, '').slice(0, 40), () => '');
+    note(`${new URL(sub.endpoint).hostname} 回覆 HTTP ${r.status} ${why}`.trim());
+    return r.status === 404 || r.status === 410 ? 'gone' : 'retry';
   } catch {
+    note(`${new URL(sub.endpoint).hostname} 連不上`);
     return 'retry';
   }
 }

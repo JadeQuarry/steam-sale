@@ -33,6 +33,7 @@ Steam 台灣區有兩萬多款免費遊戲，只列最熱門的 300 款：先用
 | 某個地區寫「上次的」 | 那個地區這次沒抓到，先沿用上一次的價格，下次會再試 |
 | 更新失敗（紅色叉叉） | 網頁會維持上一次的資料，不會壞掉。點進去看「抓各地區價格並產生資料」那一步最後幾行的訊息 |
 | 懷疑資料來源改版了 | Actions →「更新特價資料」→ Run workflow，mode 選 `probe`，會逐項列出 OK 或 NG |
+| 收不到通知 | 到「收藏」頁看是不是「特價通知已開啟」。手機的「設定」→「通知」裡也要允許。再到 Actions 看「收藏特價通知」有沒有失敗 |
 | 排程自己停了 | GitHub 對長期沒有活動的專案會暫停排程，到 Actions 頁面按 Enable 即可 |
 
 每次更新的紀錄也會存到 `log` 分支的 `last-run.txt`，不用登入就能看。
@@ -56,6 +57,17 @@ Steam 台灣區有兩萬多款免費遊戲，只列最熱門的 300 款：先用
 - **沒特價的定價**：台灣區每 3 天整批更新一次；其他地區每次更新輪流選 2 個，大約一星期輪完一遍。特價中的每次都會更新。
 - **隱藏成人向**：依 Steam 官方的「成人限定」「頻繁裸露」標示；只標了「部分裸露」的再看名稱判斷。標為成人的遊戲不會顯示圖片與影片。管理員手動標過的以手動為準。
 - **只收錄遊戲本體**：沒有追加內容、軟體與原聲帶，限時免費的追加內容也不列。免費遊戲只收最熱門的 300 款。
+
+## 收藏特價通知
+
+在「收藏」頁按「開啟通知」，收藏的遊戲開始特價時就會跳到手機。iPhone、iPad 要先加入主畫面，從圖示打開來按。SSShop（任天堂版）的通知也是從這個專案發的。
+
+- **什麼時候檢查**：台灣時間 08:53、下午更新完、18:41，由 `.github/workflows/notify.yml` 執行。GitHub 有時會晚幾分鐘。晚上 10 點到早上 8 點半不發，等早上一起發。
+- **什麼情況會通知**：SSShop PC 看台灣區；SSShop 看所有地區，已經有地區在特價時，要有別的地區變成最便宜的才再通知。每一波特價只通知一次。加收藏時就已經在特價的不通知。同時超過三款就合成一則。
+- **存了什麼**：每台開啟的裝置在 Firestore 的 `push` 有一筆，內容是通知位址和收藏清單，在手機上就加密了，要有 `NOTIFY_KEY` 才解得開。按「關閉」就刪掉。
+- **通知過的記號**存在 `notify` 分支，看不出是誰、哪款遊戲。刪掉這個分支不會重發舊的特價，每台裝置只會再收到一次「特價通知已開啟」。
+- **鑰匙**：私鑰只放在 GitHub 的 Secrets（`NOTIFY_KEY`），公開的那一半在兩個網站的 `site/config.js`。換鑰匙的話兩邊都要換，每台裝置也要關掉通知再開一次。
+- **想馬上檢查一次**：Actions →「收藏特價通知」→ Run workflow。mode 選 `check` 只檢查鑰匙。
 
 ## 玩家標籤
 
@@ -99,6 +111,8 @@ Steam 台灣區有兩萬多款免費遊戲，只列最熱門的 300 款：先用
 | 改「熱門」的門檻 | `scripts/lib/config.mjs` 的 `HOT_REVIEWS`、`HOT_RANK` |
 | 改免費遊戲的數量、「推薦」的好評門檻 | `scripts/lib/config.mjs` 的 `FREE_KEEP`、`FREE_GOOD` |
 | 改更新時間 | `.github/workflows/update.yml` 的 `cron`（用的是 UTC 時間，台灣時間減 8 小時） |
+| 改通知的時間 | `.github/workflows/notify.yml` 的 `cron`；半夜不發的時段在 `scripts/lib/notify.mjs` 的 `run` |
+| 改通知的內容 | `scripts/lib/notify.mjs` |
 | 開關玩家標籤、成人向等 | 網站上的「管理員設定」 |
 | 改畫面 | `site/index.html`、`site/style.css`、`site/app.js` |
 
@@ -121,6 +135,7 @@ site/                網頁（app 本體）；site/data 是自動產生的資料
 scripts/
   fetch.mjs          主程式
   probe.mjs          檢查資料來源
+  notify.mjs         收藏特價通知（SSShop 的也從這裡發）
   aliases.txt        台灣慣用譯名（搜尋用）
   lib/config.mjs     設定：地區、網址、各種上限
   lib/steam.mjs      向 Steam 要資料並整理
@@ -129,10 +144,13 @@ scripts/
   lib/build.mjs      產生網頁要讀的檔
   lib/pack.mjs       把長網址縮短存檔（還原的規則在 site/assets.js）
   lib/http.mjs       連線：限速、重試、逾時
+  lib/notify.mjs     比對收藏與特價，決定通知誰、寫什麼
+  lib/push.mjs       通知的加密與簽章
   test/              自動測試與假的 Steam
   ci/run.sh          每次更新實際執行的步驟
   ci/check-rules.mjs 測試資料庫的安全規則
 .github/workflows/update.yml   每天自動更新的排程
+.github/workflows/notify.yml   收藏特價通知的排程
 ```
 
-追蹤紀錄（從哪天開始、台灣區最低價）存在 `state` 分支；可以重抓的大檔放在 GitHub 的快取。兩者都由排程自動維護，不用理它。
+追蹤紀錄（從哪天開始、台灣區最低價）存在 `state` 分支；可以重抓的大檔放在 GitHub 的快取。通知過的記號存在 `notify` 分支。這些都由排程自動維護，不用理它。

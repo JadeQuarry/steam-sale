@@ -200,15 +200,17 @@ export async function run({ keys, cfg, state = {}, now = new Date(), force = fal
     }
     const cur = (next[site.id] = { at: Math.floor(now / 1000), seen: {}, subs: {} });
     const n = { ok: 0, gone: 0, retry: 0 };
-    for (const r of mine) await check(r, { site, old, cur, found, n });
+    const notes = new Map(); // 沒送成功的原因 → 幾次
+    for (const r of mine) await check(r, { site, old, cur, found, n, notes });
     log(`${site.name}：${mine.length} 台裝置開著通知，送出 ${n.ok} 則${n.retry ? `，${n.retry} 則沒送成功，下次再試` : ''}${n.gone ? `，${n.gone} 台已經失效` : ''}`);
+    for (const [why, times] of notes) log(`　${why}（${times} 次）`);
   }
   return next;
 
-  async function check(r, { site, old, cur, found, n }) {
+  async function check(r, { site, old, cur, found, n, notes }) {
     const push = async (title, body, link, end) => {
       const ttl = Math.max(3600, Math.min(3 * DAY, end ? Math.floor(end - now / 1000) : 3 * DAY)); // 手機沒開機時最多幫忙留三天，特價結束就不用送了
-      const res = await send(keys, r.sub, { web_push: 8030, notification: { title, body, lang: 'zh-Hant', navigate: site.url + link } }, { fetch: f, contact: PC.url, ttl });
+      const res = await send(keys, r.sub, { web_push: 8030, notification: { title, body, lang: 'zh-Hant', navigate: site.url + link } }, { fetch: f, contact: PC.url, ttl, note: (x) => notes.set(x, (notes.get(x) || 0) + 1) });
       n[res]++;
       if (res === 'gone') next.dead[deadMark(r)] = 1;
       return res === 'ok';

@@ -21,8 +21,8 @@ test('內容變了版本號才會變，重複執行結果一樣', () => {
   assert.notEqual(two.match(/style\.css\?v=\w+/)[0], one.match(/style\.css\?v=\w+/)[0]);
   assert.equal(two.match(/app\.js\?v=\w+/)[0], one.match(/app\.js\?v=\w+/)[0]);
 });
-test('真正的 index.html 五個檔案都加得到', () => {
+test('真正的 index.html 六個檔案都加得到', () => {
   const dir = new URL('../../site/', import.meta.url);
   const out = stamp(fs.readFileSync(new URL('index.html', dir), 'utf8'), (f) => fs.readFileSync(new URL(f, dir)));
-  for (const f of ['style.css', 'assets.js', 'config.js', 'tags.js', 'app.js']) assert.match(out, new RegExp(`"${f.replace('.', '\\.')}\\?v=[0-9a-f]{10}"`));
+  for (const f of ['style.css', 'assets.js', 'config.js', 'tags.js', 'push.js', 'app.js']) assert.match(out, new RegExp(`"${f.replace('.', '\\.')}\\?v=[0-9a-f]{10}"`));
 });

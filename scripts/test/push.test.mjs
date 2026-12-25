@@ -60,3 +60,14 @@ test('送出：標頭齊全，回報「送到了、已失效、下次再試」',
   assert.equal(await send(KEYS, sub, {}, { fetch: async () => { throw new Error('斷線'); }, contact: 'https://a.b/' }), 'retry');
   assert.equal(await send(KEYS, { ...sub, p256dh: '壞的' }, {}, { fetch: reply(201), contact: 'https://a.b/' }), 'gone', '登記的資料壞掉，再試也沒用');
 });
+
+test('寄件人的簽章：同一家推播服務共用一張，不會每寄一則就換新的', async () => {
+  const k = loadKeys(['yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw', 'q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94'].join('.'));
+  const e = crypto.createECDH('prime256v1');
+  const sub = (endpoint) => ({ endpoint, p256dh: e.generateKeys('base64url'), auth: crypto.randomBytes(16).toString('base64url') });
+  const used = [];
+  const f = async (url, o) => (used.push([new URL(url).host, o.headers.authorization]), new Response(null, { status: 201 }));
+  for (const url of ['https://web.push.apple.com/a', 'https://web.push.apple.com/b', 'https://fcm.googleapis.com/fcm/send/c', 'https://web.push.apple.com/a']) assert.equal(await send(k, sub(url), {}, { fetch: f, contact: 'https://example.com/' }), 'ok');
+  assert.equal(new Set(used.filter(([h]) => h === 'web.push.apple.com').map(([, a]) => a)).size, 1);
+  assert.equal(new Set(used.map(([, a]) => a)).size, 2);
+});
