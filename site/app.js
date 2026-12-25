@@ -726,13 +726,13 @@
     const when = here ? endText(here.end) : null;
     const buy = here
       ? h('div', { class: 'gbuy' },
-        h('div', null, h('span', { class: 'gbuy-label', text: '台灣區' }), bigPrice(here.twd, true), here.sale ? h('s', { text: `NT$${nt(here.reg)}` }) : null,
+        h('div', null, h('span', { class: 'gbuy-label', text: '臺灣' }), bigPrice(here.twd, true), here.sale ? h('s', { text: `NT$${nt(here.reg)}` }) : null,
           h('span', { class: 'when' + (when.soon ? ' soon' : ''), text: here.sale ? when.text : '目前沒有特價' }),
           entry.fw && live(entry.fw) ? h('span', { class: 'gbuy-trial', text: `免費週末：可以免費玩到 ${md(entry.fw * 1000)} ${clock(entry.fw * 1000)}` }) : null),
         extLink(steamUrl(id), 'btn-buy', '到 Steam 看 ↗'))
       : h('div', { class: 'gbuy' },
-        entry.f & F.FREE ? h('div', null, h('span', { class: 'gbuy-label', text: '台灣區' }), bigPrice(0, true), h('span', { class: 'when', text: manyOf(entry.pl, '人在玩') }))
-          : h('div', null, h('span', { class: 'gbuy-label', text: '台灣區沒有販售' })),
+        entry.f & F.FREE ? h('div', null, h('span', { class: 'gbuy-label', text: '臺灣' }), bigPrice(0, true), entry.pl ? h('span', { class: 'when', text: manyOf(entry.pl, '人在玩') }) : null)
+          : h('div', null, h('span', { class: 'gbuy-label', text: '臺灣沒有販售' })),
         extLink(steamUrl(id), 'btn-buy', '到 Steam 看 ↗'));
     const panel = h('div', { class: 'gpanel', role: 'tabpanel', id: 'gpanel', tabindex: '0' });
     me.panel = panel;
@@ -808,7 +808,7 @@
     const t = Date.parse(S.meta.updated);
     return h('section', { class: 'lowbox free' },
       h('p', null, h('b', null, '免費遊玩'), g.entry.f & F.IAP ? '，不用買就能玩。有遊戲內購買，有些東西要另外花錢。' : '，不用買就能玩。Steam 上沒有標示遊戲內購買。'),
-      h('p', null, h('b', null, int(g.entry.pl)), ' 人在玩', h('span', { class: 'muted', text: `（${md(t)} ${clock(t)} 更新時）` })),
+      g.entry.pl ? h('p', null, h('b', null, int(g.entry.pl)), ' 人在玩', h('span', { class: 'muted', text: `（${md(t)} ${clock(t)} 更新時）` })) : null, // 查不到人數就不寫
       h('p', { class: 'links' }, extLink(`https://steamdb.info/app/${g.id}/charts/`, 'more-link', 'SteamDB 看人數變化 ↗')));
   }
   function pricePanel(g) {
