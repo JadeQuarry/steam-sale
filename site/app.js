@@ -1172,7 +1172,7 @@
   async function renderFav() {
     const view = $('#view');
     const ids = [...S.favs].filter((id) => !nopeIds.has(id));
-    const empty = () => view.replaceChildren(PUSH && PUSH.state() === 'on' ? PUSH.box() : '', h('p', { class: 'state' }, h('b', null, '還沒有收藏的遊戲'), '在清單或遊戲頁面按星號就會收進這裡，之後打開就能看到它們有沒有特價。'), nopeSection());
+    const empty = () => view.replaceChildren(PUSH ? PUSH.box() : '', h('p', { class: 'state' }, h('b', null, '還沒有收藏的遊戲'), '在清單或遊戲頁面按星號就會收進這裡，之後打開就能看到它們有沒有特價。'), nopeSection());
     if (!ids.length) return empty();
     view.replaceChildren(h('p', { class: 'state', text: '正在整理收藏的遊戲…' }));
     const all = await Promise.all(ids.map(async (id) => ({ id, e: await getEntry(id).catch(() => undefined) })));
