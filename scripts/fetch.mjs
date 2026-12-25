@@ -15,6 +15,7 @@ import { getRates } from './lib/rates.mjs';
 import { crawl, topIds, getItems, getTagNames, parseBase, parseDetail, parsePrice, parseSingle, DATA_PRICE, DATA_OPTIONS, DATA_BASE, DATA_FULL, F } from './lib/steam.mjs';
 import { Region, onSale, P, C } from './lib/prices.mjs';
 import { buildSite } from './lib/build.mjs';
+import { fetchFree } from './lib/free.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -221,15 +222,34 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   if (noDetail.length) await getItems(http, { cc: HOME, lang: 'tchinese', ids: noDetail, data: DATA_FULL, expired, onItem: (it) => { if (it.basic_info) setDetail(it); } });
   if (added || noDetail.length) log(`補資料：台灣區沒賣的 ${num(added)} 款、新遊戲的詳細資料 ${num(noDetail.length)} 款`);
 
+  // ── 5. 免費遊戲（放在價格都抓完之後：在線人數要查很多次，萬一被限速也不影響價格） ──
+  log('── 免費遊戲 ──');
+  const lastFree = await readJson(K('free.json'), null);
+  let free = expired() ? null : await fetchFree(http, { crawlOpt, sleep, expired, lim, log, last: new Map(((lastFree && lastFree.list) || []).map((x) => [x.id, x.pl])) });
+  if (!free) {
+    warn(`免費遊戲這次沒更新到${lastFree ? '，沿用上次的' : ''}`);
+    free = lastFree || { list: [], gifts: [] };
+  }
+  const freeIds = new Set(free.list.map((x) => x.id));
+  {
+    // 遊戲頁的詳細資料、搜尋用的外文名稱：缺的才補；台灣區整批更新時一起重抓
+    const need = [...freeIds].filter((id) => homeFull || !detail.has(id));
+    if (need.length) await getItems(http, { cc: HOME, lang: 'tchinese', ids: need, data: DATA_FULL, expired, onItem: (it) => { if (it.basic_info) setDetail(it); } });
+    for (const [lang, k] of Object.entries(nameKey)) {
+      const ids = [...freeIds].filter((id) => !names[k].has(id));
+      if (ids.length) await getItems(http, { cc: HOME, lang, ids, data: DATA_PRICE, expired, onItem: (it) => { if (it.name) names[k].set(it.appid, String(it.name).trim()); } });
+    }
+  }
+
   const tagNames = (await getTagNames(http)) || (await readJson(K('tags.json'), null));
   if (!tagNames) warn('標籤的中文名稱這次沒抓到');
 
-  // ── 5. 產生網頁資料 ──
+  // ── 6. 產生網頁資料 ──
   meta.notes = notes;
-  const site = await buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim });
-  log(`── 完成 ── 遊戲 ${num(site.games)} 款（有詳細資料 ${num(site.withInfo)}），特價清單 熱門 ${num(site.on[0] + site.on[1])}＋其餘 ${num(site.on[2])}`);
+  const site = await buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim, free });
+  log(`── 完成 ── 遊戲 ${num(site.games)} 款（有詳細資料 ${num(site.withInfo)}），特價清單 熱門 ${num(site.on[0] + site.on[1])}＋其餘 ${num(site.on[2])}；免費 ${num(site.free.n)}`);
 
-  // ── 6. 存檔，下次接著用 ──
+  // ── 7. 存檔，下次接著用 ──
   const { notes: _n, sinceDay: _d, ...keep } = meta;
   await writeJson(S('version.json'), { v: DATA_VERSION });
   await writeJson(K('version.json'), { v: DATA_VERSION });
@@ -238,6 +258,8 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   await writeJson(K('base.json'), [...games].map(([id, g]) => ({ id, ...g })));
   await writeJson(K('names.json'), Object.fromEntries(Object.entries(names).map(([k, m]) => [k, Object.fromEntries(m)])));
   if (tagNames) await writeJson(K('tags.json'), tagNames);
+  await writeJson(K('free.json'), free);
+  for (const id of detail.keys()) if (!games.has(id) && !freeIds.has(id)) detail.delete(id); // 已經不列的免費遊戲
   for (const c of countries) if (regions.get(c.cc).map.size) await writeJson(K(`price-${c.cc}.json`), regions.get(c.cc).dump());
   await fs.mkdir(cacheDir, { recursive: true });
   const fh = await fs.open(K('detail.txt'), 'w');

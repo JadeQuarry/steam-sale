@@ -35,7 +35,7 @@
   const shardOf = (id, n) => Math.floor(id / 10) % n;
 
   // 遊戲的各種標示都記在一個數字裡，每一位代表一項（要跟 scripts/lib/steam.mjs 的 F 一致）
-  const F = { TC: 1, SC: 2, VOICE: 4, DECK: 8, PARTY: 32, ADULT: 64, LOCAL: 128, ONLINE: 256, SINGLE: 512, PAD: 1024, MAC: 2048, LINUX: 4096, EARLY: 8192, VR: 16384, NOTW: 32768 };
+  const F = { TC: 1, SC: 2, VOICE: 4, DECK: 8, PARTY: 32, ADULT: 64, LOCAL: 128, ONLINE: 256, SINGLE: 512, PAD: 1024, MAC: 2048, LINUX: 4096, EARLY: 8192, VR: 16384, NOTW: 32768, FREE: 65536, IAP: 131072 };
   const deckOf = (f) => (f >> 3) & 3;
 
   // Steam 的好評等級：看好評率與評論數（少於 10 則不評等）

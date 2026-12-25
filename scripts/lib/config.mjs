@@ -41,6 +41,8 @@ export const DATA_VERSION = 2;
 export const URLS = {
   query: 'https://api.steampowered.com/IStoreQueryService/Query/v1/', // 依條件列出遊戲（一次最多 1000 款）
   items: 'https://api.steampowered.com/IStoreBrowseService/GetItems/v1/', // 指定編號查遊戲
+  players: 'https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/', // 一款遊戲現在幾個人在玩
+  topPlayed: 'https://api.steampowered.com/ISteamChartsService/GetGamesByConcurrentPlayers/v1/', // 在線人數前一百名
   tags: 'https://store.steampowered.com/tagdata/populartags/tchinese', // 標籤的官方中文名稱
   rates: [
     'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/twd.json',
@@ -68,6 +70,9 @@ export const LIMITS = {
   HOT_REVIEWS: 100, // 評論數達到多少算「熱門」（清單預設只列熱門的）
   HOT_RANK: 1000, // 熱銷排行前幾名也算熱門（剛上市、評論還不多的新遊戲）
   FIRST_CHUNK: 1500, // 清單的第一個檔放幾款（最先載入，愈小愈快看到畫面）
+  FREE_POOL: 350, // 免費遊戲的候選：熱銷排行與評論數各取前幾名，再逐一查在線人數
+  FREE_KEEP: 300, // 「免費」分頁最多列幾款
+  FREE_GOOD: 70, // 好評率幾 % 以上才算推薦
   BULK_MIN: 15000, // 特價款數超過多少才算「大特賣進行中」
   SHARDS: 1024, // 遊戲頁面的資料分成幾個檔，點進遊戲時才讀其中一個
   MAX_SHOTS: 10, // 每款最多留幾張截圖

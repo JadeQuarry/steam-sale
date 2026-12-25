@@ -12,12 +12,13 @@ const H = (n) => (n.toString(16).padStart(8, '0') + 'ab12cd34ef56ab78cd90ef12ab3
 
 // 一款假遊戲。price：{ 地區: [原價, 特價或 null, 截止秒數] }（都是一般金額，不是放大 100 倍的）
 // pack：同樣的寫法，代表有個更便宜的組合包，Steam 會把它當成「最划算的買法」
+// free：免費遊戲；temp：Steam 標成「暫時免費」；players：現在幾個人在玩
 export function game(id, o = {}) {
   return {
     id, zh: o.zh || `遊戲${id}`, en: o.en || `Game ${id}`, ja: o.ja || o.en || `Game ${id}`, sc: o.sc || o.en || `Game ${id}`,
     reviews: o.reviews ?? 500, pct: o.pct ?? 90, zhReviews: o.zhReviews ?? 20, zhPct: o.zhPct ?? 80,
     langs: o.langs || [0, 7], audio: o.audio || [0], tags: o.tags || [19, 21], desc: o.desc || [], cats: o.cats || [2, 28], deck: o.deck ?? 3, hidden: !!o.hidden,
-    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000,
+    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000, free: !!o.free, temp: !!o.temp, players: o.players,
   };
 }
 
@@ -29,14 +30,18 @@ export class MockSteam {
     this.miss = new Set(); // 翻清單時故意漏掉這些編號（模擬翻頁途中順序變動）
     this.badCurrency = new Set();
     this.noItems = false; // 假裝「指定編號查遊戲」這個介面壞掉
+    this.noFree = false; // 假裝查不到免費遊戲
+    this.noPlayers = false; // 假裝查不到在線人數
     this.rates = true;
     this.fetch = this.fetch.bind(this);
   }
   item(g, ctx, data) {
     const cc = ctx.country_code;
     const name = { tchinese: g.zh, japanese: g.ja, schinese: g.sc }[ctx.language] || g.en;
-    const it = { item_type: 0, id: g.id, success: 1, visible: !g.hidden, name, appid: g.id, type: 0, categories: { supported_player_categoryids: g.cats.filter((x) => x < 28), feature_categoryids: [22], controller_categoryids: g.cats.filter((x) => x === 28) } };
+    const it = { item_type: 0, id: g.id, success: 1, visible: !g.hidden, name, appid: g.id, type: 0, categories: { supported_player_categoryids: g.cats.filter((x) => x < 28), feature_categoryids: [22, ...g.cats.filter((x) => x === 35)], controller_categoryids: g.cats.filter((x) => x === 28) } };
     if (g.desc.length) it.content_descriptorids = g.desc;
+    if (g.free) it.is_free = true;
+    if (g.temp) it.is_free_temporarily = true;
     const cur = this.badCurrency.has(cc) ? 'EUR' : { TW: 'TWD', JP: 'JPY', US: 'USD', HK: 'HKD' }[cc];
     const cents = (x) => String(Math.round(x * 100));
     const option = (p, head) => {
@@ -76,16 +81,27 @@ export class MockSteam {
       return this.rates ? json({ date: '2026-12-25', twd: { usd: 0.03125, jpy: 5, hkd: 0.25, twd: 1 } }) : new Response('x', { status: 404 });
     }
     if (u.host === 'store.steampowered.com') return json(Array.from({ length: 120 }, (_, k) => ({ tagid: k + 1, name: '標籤' + (k + 1) })));
+    if (u.pathname.includes('GetNumberOfCurrentPlayers')) {
+      const g = this.games.get(Number(u.searchParams.get('appid')));
+      this.log.push({ kind: 'players', id: g && g.id });
+      return g && g.players !== undefined && !this.noPlayers ? json({ response: { player_count: g.players, result: 1 } }) : new Response('{"response":{"result":42}}', { status: 404 });
+    }
+    if (u.pathname.includes('GetGamesByConcurrentPlayers')) {
+      const top = this.noPlayers ? [] : [...this.games.values()].filter((g) => g.players).sort((a, b) => b.players - a.players).slice(0, 3);
+      return json({ response: { ranks: top.map((g, k) => ({ rank: k + 1, appid: g.id, concurrent_in_game: g.players, peak_in_game: g.players * 2 })) } });
+    }
     const q = JSON.parse(u.searchParams.get('input_json'));
     const cc = q.context.country_code;
-    this.log.push({ kind: u.pathname.includes('GetItems') ? 'items' : 'query', cc, ...q });
+    const onlyFree = !!(q.query && q.query.filters.price_filters.only_free_items);
+    this.log.push({ kind: u.pathname.includes('GetItems') ? 'items' : onlyFree ? 'free' : 'query', cc, ...q });
+    if (onlyFree && this.noFree) return new Response('no', { status: 404 });
     if (this.down.has(cc)) return new Response('no', { status: 404 });
     if (u.pathname.includes('GetItems')) {
       if (this.noItems) return new Response('no', { status: 404 });
       return json({ response: { store_items: q.ids.map(({ appid }) => (this.games.get(appid) ? this.item(this.games.get(appid), q.context, q.data_request) : { appid, id: appid, success: 8 })).filter((x) => x.success === 1) } });
     }
     const pf = q.query.filters.price_filters;
-    let list = [...this.games.values()].filter((g) => (cc === HOME ? !g.noTW : true) && g.price[cc] !== undefined && (!pf.min_discount_percent || ((g.pack[cc] || g.price[cc])[1] ?? null) !== null) && !this.miss.has(`${cc}:${g.id}`));
+    let list = [...this.games.values()].filter((g) => (cc === HOME ? !g.noTW : true) && (pf.only_free_items ? g.free : !g.free && g.price[cc] !== undefined) && (!pf.min_discount_percent || ((g.pack[cc] || g.price[cc])[1] ?? null) !== null) && !this.miss.has(`${cc}:${g.id}`));
     list.sort(q.query.sort === 12 ? (a, b) => b.reviews - a.reviews : (a, b) => a.id - b.id);
     const total = list.length;
     list = list.slice(q.query.start, q.query.start + q.query.count);

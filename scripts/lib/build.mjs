@@ -6,6 +6,7 @@
 //   search/a、search/b    搜尋用的所有遊戲（a＝熱門，b＝其餘）
 //   cmp/0…1023            一款遊戲在各地區的價格（點進遊戲或看收藏時才讀其中一個檔）
 //   info/0…1023           一款遊戲的介紹、語言、截圖
+//   free                  熱門免費遊戲（照推薦順序排）與限時免費
 import fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -49,7 +50,7 @@ export function aliasOf(name, en, ja, sc) {
   return out.join('｜');
 }
 
-export async function buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim }) {
+export async function buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim, free = { list: [], gifts: [] } }) {
   const SHARDS = lim('SHARDS');
   await fs.rm(outDir, { recursive: true, force: true });
   for (const d of ['on', 'sale', 'search', 'cmp', 'info']) await fs.mkdir(path.join(outDir, d), { recursive: true });
@@ -131,22 +132,47 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     outCountries.push({ cc: c.cc, ...(c.tag ? { tag: c.tag } : {}), name: c.name, cur: c.cur, ok: true, div: 100 / div, n: count[0] + count[1], all: count[0] + count[1] + count[2], at: st.at || '', ...(st.stale ? { stale: 1 } : {}) });
   }
 
+  // ── 免費遊戲 ──
+  const freeList = free.list.map((g) => ({ ...g, f: g.f | F.FREE }));
+  const freeIds = new Set(freeList.map((g) => g.id));
+  {
+    const homeMap = regions.get(HOME) ? regions.get(HOME).map : new Map();
+    // 限時免費：在免費遊戲裡找到的，加上在特價裡折到 0 元的
+    const gift = new Map();
+    for (const x of free.gifts) gift.set(x.id, { g: games.get(x.id) || x.g, o: x.o, t: x.e });
+    for (const [id, v] of homeMap) if (v[P] === 0 && v[O] > 0 && onSale(v, nowSec) && games.has(id)) gift.set(id, { g: games.get(id), o: v[O], t: v[E] });
+    const alias = {};
+    freeList.forEach((g, j) => {
+      const a = aliasFor(g.id, g);
+      if (a) alias[j] = a;
+    });
+    free = {
+      id: freeList.map((g) => g.id), n: freeList.map((g) => g.n), e: freeList.map((g) => enOf(g.id, g) || 0), a: alias,
+      r: freeList.map((g) => g.r), q: freeList.map((g) => g.q), f: freeList.map((g) => g.f), d: freeList.map((g) => g.d), i: freeList.map((g) => g.i), pl: freeList.map((g) => g.pl),
+      gift: [...gift].filter(([, x]) => !x.t || x.t > nowSec).map(([id, x]) => ({ id, n: x.g.n, r: x.g.r, q: x.g.q, f: x.g.f, i: x.g.i, o: x.o / 100, t: x.t })),
+    };
+    await write('free.json', free);
+  }
+
   // ── 搜尋用的清單（含台灣區現在的價格）──
   const homeMap = regions.get(HOME) ? regions.get(HOME).map : new Map();
-  const known = [...games.keys()].filter((id) => live.some((c) => regions.get(c.cc).map.has(id))).sort(byHot);
-  const sets = { a: known.filter((id) => isHot(id, games.get(id))), b: known.filter((id) => !isHot(id, games.get(id))) };
+  const known = [...games.keys()].filter((id) => !freeIds.has(id) && live.some((c) => regions.get(c.cc).map.has(id))).sort(byHot);
+  // 免費遊戲都是最熱門的，放在最前面
+  const sets = { a: [...freeIds, ...known.filter((id) => isHot(id, games.get(id)))], b: known.filter((id) => !isHot(id, games.get(id))) };
+  const gameOf = new Map(freeList.map((g) => [g.id, g]));
+  for (const id of known) gameOf.set(id, games.get(id));
   for (const [k, ids] of Object.entries(sets)) {
-    const gs = ids.map((id) => games.get(id));
+    const gs = ids.map((id) => gameOf.get(id));
     const alias = {};
     ids.forEach((id, j) => {
       const a = aliasFor(id, gs[j]);
       if (a) alias[j] = a;
     });
-    const hv = ids.map((id) => homeMap.get(id));
+    const hv = ids.map((id) => (freeIds.has(id) ? null : homeMap.get(id)));
     await write(`search/${k}.json`, {
       id: ids, n: gs.map((g) => g.n), e: ids.map((id, j) => enOf(id, gs[j]) || 0), a: alias,
       r: gs.map((g) => g.r), q: gs.map((g) => g.q), f: gs.map((g) => g.f),
-      s: hv.map((v) => (v ? (onSale(v, nowSec) ? v[P] : v[O]) / 100 : -1)), o: hv.map((v) => (onSale(v, nowSec) ? v[O] / 100 : 0)), c: hv.map((v) => (onSale(v, nowSec) ? v[C] : 0)), t: hv.map((v) => (onSale(v, nowSec) ? v[E] : 0)),
+      s: hv.map((v, j) => (v ? (onSale(v, nowSec) ? v[P] : v[O]) / 100 : freeIds.has(ids[j]) ? 0 : -1)), o: hv.map((v) => (onSale(v, nowSec) ? v[O] / 100 : 0)), c: hv.map((v) => (onSale(v, nowSec) ? v[C] : 0)), t: hv.map((v) => (onSale(v, nowSec) ? v[E] : 0)),
     });
   }
 
@@ -156,11 +182,10 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
   const cmp = Array.from({ length: SHARDS }, () => ({ E: new Map(), G: {} }));
   const info = Array.from({ length: SHARDS }, () => []);
   let withInfo = 0;
-  for (const id of known) {
-    const g = games.get(id);
+  for (const [id, g] of gameOf) {
     const n = shardOf(id, SHARDS);
     const sh = cmp[n];
-    const p = maps.map((m, k) => {
+    const p = freeIds.has(id) ? [] : maps.map((m, k) => {
       const v = m.get(id);
       if (!v) return 0;
       if (!onSale(v, nowSec)) return [v[O] / divs[k]];
@@ -168,10 +193,11 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
       return [v[P] / divs[k], v[O] / divs[k], v[C], sh.E.get(v[E])];
     });
     while (p.length && !p[p.length - 1]) p.pop();
-    const hv = homeMap.get(id);
+    const hv = freeIds.has(id) ? null : homeMap.get(id);
     const row = { n: g.n, r: g.r, q: g.q, f: g.f, d: g.d, i: g.i, h: g.h, p };
     const e = enOf(id, g);
     if (e) row.e = e;
+    if (g.pl) row.pl = g.pl;
     if (g.lr) row.l = [g.lr, g.lq];
     if (hv) row.w = [hv[LOW] / 100, hv[LD]];
     sh.G[id] = row;
@@ -205,7 +231,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     v: 1, updated: new Date(nowSec * 1000).toISOString(), since: meta.since, histMinDays: lim('HISTORY_MIN_DAYS'), histOk,
     rates: meta.rates, ratesDate: meta.ratesDate, countries: outCountries, home: HOME, shards: SHARDS,
     hotReviews: lim('HOT_REVIEWS'), on: parts.map((x) => x.length), search: { a: sets.a.length, b: sets.b.length },
-    games: known.length, withInfo, bulk, notes: meta.notes || [],
+    games: gameOf.size, withInfo, bulk, free: { n: freeList.length, gifts: free.gift.length, good: lim('FREE_GOOD') }, notes: meta.notes || [],
   };
   await write('meta.json', out);
   return out;

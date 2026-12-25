@@ -313,3 +313,73 @@ test('資料版本不同（算法改過）：舊紀錄不沿用，從頭開始',
   assert.equal(site.since, '2026-12-26');
   await assert.rejects(fs.access(path.join(dir, 'cache', 'price-XX.json')), '用不到的舊檔也清掉');
 });
+
+// ───────── 免費遊戲 ─────────
+// 八款免費遊戲：編號, 在線人數, 評論數, 好評率
+const FREE = [[1010, 900000, 2000000, 60], [1020, 100000, 900000, 88], [1030, 50000, 90000, 85], [1040, 300, 130000, 97], [1050, 8000, 5000, 75], [1060, 40, 30, 90], [1070, 5, 12, 100], [1080, 60000, 40000, 30]]
+  .map(([id, players, reviews, pct], k) => game(id, { zh: `免費${k + 1}`, en: `Free ${k + 1}`, free: true, players, reviews, pct, cats: k === 1 ? [2, 28, 35] : [2, 28] }));
+const readFree = async (read) => {
+  const d = await read('free.json');
+  return d.id.map((id, j) => ({ id, n: d.n[j], r: d.r[j], q: d.q[j], f: d.f[j], pl: d.pl[j] }));
+};
+
+test('熱門免費遊戲：挑最多人玩、評論最多的；好評七成以上的排前面，附上在線人數', async () => {
+  const { go, read } = await setup([...world(), ...FREE], { FREE_KEEP: 6 });
+  const { site } = await go();
+  const list = await readFree(read);
+  // 1060、1070 沒什麼人玩，不列入；1010（60%）與 1080（30%）很多人玩但好評不到七成，排在後面
+  assert.deepEqual(list.map((x) => x.id), [1020, 1030, 1050, 1040, 1010, 1080]);
+  assert.deepEqual(list.map((x) => x.pl), [100000, 50000, 8000, 300, 900000, 60000]);
+  assert.ok(list.every((x) => x.f & F.FREE));
+  assert.deepEqual(list.filter((x) => x.f & F.IAP).map((x) => x.id), [1020], '有內購的要標出來');
+  assert.deepEqual(site.free, { n: 6, gifts: 0, good: 70 });
+});
+
+test('免費遊戲搜尋得到、有自己的遊戲頁資料，不會混進特價與比價', async () => {
+  const { go, read, sale } = await setup([...world(), ...FREE]);
+  const { site } = await go();
+  assert.equal(site.games, 12 + 8);
+  const s = await read('search/a.json');
+  const k = s.id.indexOf(1020);
+  assert.ok(k >= 0 && s.id.filter((id) => id === 1020).length === 1);
+  assert.deepEqual([s.n[k], s.e[k], s.s[k], s.c[k]], ['免費2', 'Free 2', 0, 0]);
+  const row = (await read(`cmp/${shardOf(1020, 4)}.json`)).G[1020];
+  assert.ok(row.f & F.FREE);
+  assert.deepEqual([row.n, row.e, row.pl, row.p, row.q], ['免費2', 'Free 2', 100000, [], 88]);
+  assert.equal((await read(`info/${shardOf(1020, 4)}.json`))[1020].s, '免費2的介紹。');
+  for (const cc of ['TW', 'JP']) assert.ok(!(await sale(cc)).some((x) => x.id > 1000 && x.id < 2000));
+});
+
+test('限時免費：價格真的是 0 元才算；Steam 標成暫時免費、其實還在賣的不算', async () => {
+  const w = [...world(), ...FREE,
+    game(2010, { zh: '送的一', price: { TW: [488, 0, END], JP: [2000, 0, END] } }), // 照一般特價列出來，折 100%
+    game(2020, { zh: '送的二', free: true, temp: true, price: { TW: [300, 0, END] } }), // 期間被 Steam 歸到免費遊戲
+    game(2030, { zh: '還在賣', free: true, temp: true, price: { TW: [488, 97, END] }, players: 500000, reviews: 20000 })]; // 標記說暫時免費，商店頁卻要 NT$97
+  const { go, read } = await setup(w);
+  const { site } = await go();
+  const { gift } = await read('free.json');
+  assert.deepEqual(gift.map((x) => [x.id, x.n, x.o, x.t]).sort(), [[2010, '送的一', 488, END], [2020, '送的二', 300, END]]);
+  assert.equal(site.free.gifts, 2);
+  const list = await readFree(read);
+  assert.ok(!list.some((x) => x.id >= 2000), '限時免費的不混進一直免費的清單');
+  // 送完之後就不再列
+  const { site: after } = await go(new Date((END + 60) * 1000));
+  assert.equal(after.free.gifts, 0);
+});
+
+test('免費遊戲或在線人數查不到：沿用上次的，價格照常更新', async () => {
+  const { go, read, sale, steam } = await setup([...world(), ...FREE]);
+  await go();
+  steam.noFree = true;
+  steam.games.get(20).price.TW = [1000, 400, END];
+  const one = await go(new Date(+NOW + DAY));
+  assert.equal((await readFree(read)).length, 8);
+  assert.equal((await sale('TW')).find((x) => x.id === 20).price, 400);
+  assert.ok(one.site.notes.some((n) => n.includes('免費遊戲')));
+  steam.noFree = false;
+  steam.noPlayers = true;
+  await go(new Date(+NOW + 2 * DAY));
+  const list = await readFree(read);
+  assert.equal(list.find((x) => x.id === 1020).pl, 100000, '人數沿用上次的');
+  assert.equal(list.length, 8);
+});

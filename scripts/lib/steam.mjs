@@ -17,14 +17,14 @@ export const DATA_FULL = { ...DATA_BASE, include_basic_info: true, include_scree
 export const SORT_ID = 2; // 依編號排：翻頁途中順序不會變，最不容易漏
 export const SORT_TOP = 12; // 依該地區的熱銷排行
 
-export function queryUrl({ cc, lang = 'english', start = 0, count = 1000, sort = SORT_ID, discounted = false, data }) {
+export function queryUrl({ cc, lang = 'english', start = 0, count = 1000, sort = SORT_ID, discounted = false, free = false, data }) {
   const q = {
     query: {
       start, count, sort,
       filters: {
         released_only: true,
         type_filters: { include_games: true },
-        price_filters: { exclude_free_items: true, ...(discounted ? { min_discount_percent: 1 } : {}) },
+        price_filters: free ? { only_free_items: true } : { exclude_free_items: true, ...(discounted ? { min_discount_percent: 1 } : {}) },
       },
     },
     context: { language: lang, country_code: cc },
@@ -103,6 +103,24 @@ export async function getItems(http, { ids, size = 100, expired = () => false, o
   return { failed };
 }
 
+// ───────── 在線人數 ─────────
+// 前一百名一次就能拿到；其他的一款一款查。回傳 編號 → 人數，查不到的不會出現在結果裡
+export async function getTopPlayed(http) {
+  const r = await http.getJson(URLS.topPlayed);
+  const ranks = (r.ok && r.json && r.json.response && r.json.response.ranks) || [];
+  return new Map(ranks.filter((x) => x && x.appid && x.concurrent_in_game >= 0).map((x) => [x.appid, x.concurrent_in_game]));
+}
+export async function getPlayers(http, ids, { expired = () => false } = {}) {
+  const out = new Map();
+  await pool(ids, 4, async (id) => {
+    if (expired()) return;
+    const r = await http.getJson(`${URLS.players}?appid=${id}`);
+    const n = r.ok && r.json && r.json.response && r.json.response.player_count;
+    if (Number.isInteger(n) && n >= 0) out.set(id, n);
+  });
+  return out;
+}
+
 // ───────── 價格 ─────────
 // Steam 不論哪一種貨幣都放大 100 倍給整數（NT$1,163 → 116300）。回傳 null 代表這個地區買不到。
 function parseOption(b) {
@@ -142,6 +160,7 @@ export const F = {
   DECK: 8, // 佔兩位：Steam Deck 相容性 0 未測試、1 不支援、2 可玩、3 已驗證
   PARTY: 32, ADULT: 64, LOCAL: 128, ONLINE: 256, SINGLE: 512, PAD: 1024, MAC: 2048, LINUX: 4096, EARLY: 8192, VR: 16384,
   NOTW: 32768, // 台灣區沒有販售
+  FREE: 65536, IAP: 131072, // 一直免費的遊戲、遊戲裡有付費項目
 };
 const PARTY_TAGS = new Set([7178, 7108]); // 派對遊戲、派對
 // Steam 自己有標「成人限定內容」「頻繁出現裸露或色情內容」。另外有些只標了「部分裸露」，再看名稱判斷
@@ -171,6 +190,7 @@ export function parseBase(it) {
   if (pf.steamos_linux) f |= F.LINUX;
   if (it.is_early_access || (it.release && it.release.is_early_access)) f |= F.EARLY;
   if (cats.has(54)) f |= F.VR;
+  if (cats.has(35)) f |= F.IAP;
   const rel = Number(it.release && it.release.steam_release_date) || 0;
   return {
     n: name,
