@@ -1,4 +1,4 @@
-// 熱門免費遊戲：從台灣區兩萬多款免費遊戲裡挑出最熱門的幾百款。
+// 熱門免費遊戲：從臺灣區兩萬多款免費遊戲裡挑出最熱門的幾百款。
 import { HOME } from './config.mjs';
 import { crawl, topIds, getItems, parseBase, parsePrice, getPlayers, getTopPlayed, DATA_BASE } from './steam.mjs';
 

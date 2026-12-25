@@ -30,7 +30,7 @@ const toSimp = (s) => [...s].map((ch) => T2S.get(ch) || ch).join('');
 const norm = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s\-–—:：・·!！?？'’"“”()（）~～™®©]+/g, '');
 const delta = (list) => list.map((x, k) => x - (k ? list[k - 1] : 0));
 
-// 台灣慣用譯名（scripts/aliases.txt）：[要比對的英文詞, 是否要整個名稱都一樣, 中文名]
+// 臺灣慣用譯名（scripts/aliases.txt）：[要比對的英文詞, 是否要整個名稱都一樣, 中文名]
 const words = (s) => ` ${String(s || '').normalize('NFKC').toLowerCase().replace(/['’.™®©]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
 const LOCAL = readFileSync(new URL('../aliases.txt', import.meta.url), 'utf8').split('\n')
   .map((x) => x.match(/^(\^?)([^#=][^=]*?)\s*=\s*(.+?)\s*$/)).filter(Boolean).map((m) => [words(m[2]), !!m[1], m[3]]);
@@ -39,7 +39,7 @@ const localNames = (name, en) => {
   return LOCAL.filter(([k, whole]) => w.some((x) => (whole ? x === k : x.includes(k)))).map((x) => x[2]);
 };
 
-// 別名：台灣慣用譯名、簡體名（轉成繁體）、日文名，只留搜尋時幫得上忙的
+// 別名：臺灣慣用譯名、簡體名（轉成繁體）、日文名，只留搜尋時幫得上忙的
 export function aliasOf(name, en, ja, sc) {
   const have = [norm(name), norm(en)];
   const out = [];
@@ -141,7 +141,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     const homeMap = regions.get(HOME) ? regions.get(HOME).map : new Map();
     const brief = (id) => (({ n, r, q, f, i }) => ({ id, n, r, q, f, i }))(games.get(id));
     const soon = (a, b) => (a.t || 9e12) - (b.t || 9e12) || b.r - a.r; // 先結束的排前面
-    // 限時免費＝台灣區折到 0 元的；免費週末只列台灣區有賣的，附上現在的價格
+    // 限時免費＝臺灣區折到 0 元的；免費週末只列臺灣區有賣的，附上現在的價格
     const gift = [...homeMap].filter(([id, v]) => v[P] === 0 && v[O] > 0 && onSale(v, nowSec) && games.has(id)).map(([id, v]) => ({ ...brief(id), o: v[O] / 100, t: v[E] })).sort(soon);
     const trial = [...week].filter(([id]) => homeMap.has(id) && games.has(id)).map(([id, t]) => ({ ...brief(id), s: homeMap.get(id)[onSale(homeMap.get(id), nowSec) ? P : O] / 100, t })).filter((x) => x.s > 0).sort(soon);
     const alias = {};
@@ -157,7 +157,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     await write('free.json', free);
   }
 
-  // ── 搜尋用的清單（含台灣區現在的價格）──
+  // ── 搜尋用的清單（含臺灣區現在的價格）──
   const homeMap = regions.get(HOME) ? regions.get(HOME).map : new Map();
   const known = [...games.keys()].filter((id) => !freeIds.has(id) && live.some((c) => regions.get(c.cc).map.has(id))).sort(byHot);
   // 免費遊戲都是最熱門的，放在最前面

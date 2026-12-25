@@ -10,10 +10,10 @@ import '../../site/push.js';
 const { seal } = globalThis.SSPush;
 const KEYS = loadKeys('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw.q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94');
 const CFG = { apiKey: 'k', projectId: 'demo', push: { sign: KEYS.signPub, box: KEYS.boxPub } };
-const NOW = new Date('2026-12-26T01:00:00Z'); // 台灣早上九點
+const NOW = new Date('2026-12-26T01:00:00Z'); // 臺灣早上九點
 const S = NOW / 1000;
 const DAY = 86400;
-const END = Date.parse('2027-01-04T18:00:00Z') / 1000; // 台灣 1/5 凌晨兩點
+const END = Date.parse('2027-01-04T18:00:00Z') / 1000; // 臺灣 1/5 凌晨兩點
 
 // 假手機：能收通知，也能把內容解開來看
 class Phone {
@@ -96,7 +96,7 @@ class World {
       return json({ E, G });
     }
     const shard = (key, n) => [...key].reduce((x, ch) => (x * 31 + ch.charCodeAt(0)) >>> 0, 0) % n;
-    if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), shards: 4, mk: 8, rates: { TWD: 1, HKD: 4, JPY: 0.2, USD: 32 }, countries: [{ cc: 'TW', name: '台灣', cur: 'TWD' }, { cc: 'HK', name: '香港', cur: 'HKD' }, { cc: 'JP', name: '日本', cur: 'JPY' }, { cc: 'US', name: '美國', cur: 'USD' }] });
+    if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), shards: 4, mk: 8, rates: { TWD: 1, HKD: 4, JPY: 0.2, USD: 32 }, countries: [{ cc: 'TW', name: '臺灣', cur: 'TWD' }, { cc: 'HK', name: '香港', cur: 'HKD' }, { cc: 'JP', name: '日本', cur: 'JPY' }, { cc: 'US', name: '美國', cur: 'USD' }] });
     const n = Number(m[2].match(/cmp\/(\d+)\.json/)[1]);
     return json(Object.fromEntries(Object.entries(this.sw).filter(([k]) => shard(k, 4) === n).map(([k, g]) => [k, g.r ? g : { n: g.n, c: Object.fromEntries(Object.entries(g.c).map(([cc, [reg, sale, end]]) => [cc, [parseInt(k, 36), reg, sale || 0, end || 0]])) }])));
   }
@@ -245,7 +245,7 @@ test('特價的地區不是最便宜的：還是通知，並寫出目前最便�
   p.take();
   c.TW = [1000, 800, END];
   await w.go(later(1));
-  assert.deepEqual(p.take().map((x) => x.b), ['台灣 NT$800（原價 NT$1,000），1/5 02:00 截止。目前最便宜的是日本，約 NT$400']);
+  assert.deepEqual(p.take().map((x) => x.b), ['臺灣 NT$800（原價 NT$1,000），1/5 02:00 截止。目前最便宜的是日本，約 NT$400']);
 });
 
 test('管理員隱藏的、關掉成人向時的成人向遊戲，不會出現在通知裡', async () => {
@@ -286,7 +286,7 @@ test('半夜不發，等到早上；手動執行不受限制', async () => {
   await w.add('pc_U1', p, [10]);
   for (const t of ['2026-12-25T18:40:00Z', '2026-12-25T14:10:00Z', '2026-12-26T00:20:00Z']) assert.equal(await w.go(new Date(t)), null);
   assert.deepEqual([p.take(), w.state], [[], {}]);
-  assert.ok(await w.go(new Date('2026-12-26T00:53:00Z')), '台灣早上 8:53');
+  assert.ok(await w.go(new Date('2026-12-26T00:53:00Z')), '臺灣早上 8:53');
   assert.equal(p.take().length, 1);
   assert.ok(await w.go(new Date('2026-12-25T18:40:00Z'), { force: true }));
 });

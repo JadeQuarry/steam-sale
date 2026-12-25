@@ -164,7 +164,7 @@ export const F = {
   TC: 1, SC: 2, VOICE: 4, // 有繁中、有簡中、有中文語音
   DECK: 8, // 佔兩位：Steam Deck 相容性 0 未測試、1 不支援、2 可玩、3 已驗證
   PARTY: 32, ADULT: 64, LOCAL: 128, ONLINE: 256, SINGLE: 512, PAD: 1024, MAC: 2048, LINUX: 4096, EARLY: 8192, VR: 16384,
-  NOTW: 32768, // 台灣區沒有販售
+  NOTW: 32768, // 臺灣區沒有販售
   FREE: 65536, IAP: 131072, // 一直免費的遊戲、遊戲裡有付費項目
 };
 const PARTY_TAGS = new Set([7178, 7108]); // 派對遊戲、派對

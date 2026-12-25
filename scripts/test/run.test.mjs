@@ -9,6 +9,7 @@ import { run } from '../fetch.mjs';
 import { packAsset, unpackAsset, packShot, unpackShot, packTrailer, unpackTrailer, shardOf } from '../lib/pack.mjs';
 import { parseBase, parsePrice, parseSingle, F } from '../lib/steam.mjs';
 import { aliasOf } from '../lib/build.mjs';
+import { COUNTRIES } from '../lib/config.mjs';
 import { makerId, makerShard } from '../lib/makers.mjs';
 import { MockSteam, MOCK_COUNTRIES, game } from './mock.mjs';
 
@@ -48,7 +49,7 @@ async function setup(games, env = {}) {
   };
   return { dir, steam, go, read, sale, one };
 }
-// 十二款遊戲：1～8 特價中（評論由多到少），9、10 沒特價，11 台灣沒賣，12 只有日本特價
+// 十二款遊戲：1～8 特價中（評論由多到少），9、10 沒特價，11 臺灣沒賣，12 只有日本特價
 const world = () => [
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((k) => game(k * 10, { reviews: 9000 - k * 1000 || 5, zh: `中文名${k}`, en: `Title ${k}`, price: { TW: [1000, 500, END], JP: [4000, 2000, END], US: [30, 14.99, END], HK: [200, 100, END] } })),
   game(90, { price: { TW: [300, null], JP: [1000, null], US: [10, null] } }),
@@ -140,7 +141,11 @@ test('別名：只留搜尋時幫得上忙的', () => {
   assert.equal(aliasOf('惡靈古堡', 'Resident Evil', 'バイオハザード', '生化危机'), '生化危機｜バイオハザード');
 });
 
-test('台灣慣用譯名：系列名比對整個詞，普通單字要整個名稱一樣', () => {
+test('地區名稱用正體寫法「臺灣」（畫面、價格清單、通知都用這個名稱）', () => {
+  assert.equal(COUNTRIES.find((c) => c.cc === 'TW').name, '臺灣');
+});
+
+test('臺灣慣用譯名：系列名比對整個詞，普通單字要整個名稱一樣', () => {
   assert.equal(aliasOf('Resident Evil 4', '', '', ''), '惡靈古堡');
   assert.equal(aliasOf("Tom Clancy's Rainbow Six® Siege X", '', '', ''), '虹彩六號');
   assert.equal(aliasOf('Portal 2', '', '', ''), '傳送門');
@@ -168,7 +173,7 @@ test('第一次執行：全部遊戲都進來，特價清單、比價、搜尋�
   assert.deepEqual((await one(90)).price.TW, { now: 300, orig: undefined, pct: undefined, end: undefined });
   const only = await one(110);
   assert.equal(only.n, '別區限定');
-  assert.ok(only.f & F.NOTW, '台灣區沒賣的要標出來');
+  assert.ok(only.f & F.NOTW, '臺灣區沒賣的要標出來');
   const s = await read('search/a.json');
   assert.ok(s.id.includes(90) && s.s[s.id.indexOf(90)] === 300 && s.c[s.id.indexOf(10)] === 50 && s.s[s.id.indexOf(110)] === -1);
   const info = (await read(`info/${shardOf(10, 4)}.json`))[10];
@@ -199,7 +204,7 @@ test('第二次執行只抓特價的；特價結束、漏抓、改價都處理�
   const later = new Date(+NOW + DAY);
   await go(later);
   const q = steam.log.filter((x) => x.cc === 'TW' && x.kind === 'query' && x.data_request);
-  assert.ok(q.length && q.every((x) => x.query.filters.price_filters.min_discount_percent === 1), '台灣區只抓特價中的');
+  assert.ok(q.length && q.every((x) => x.query.filters.price_filters.min_discount_percent === 1), '臺灣區只抓特價中的');
   const tw = new Map((await sale('TW')).map((x) => [x.id, x]));
   assert.ok(!tw.has(10), '特價結束的不再列出');
   assert.equal((await one(10)).price.TW.now, 1000);
@@ -235,16 +240,16 @@ test('某個地區連不上或幣別不對：沿用上次的價格並註明，�
   assert.ok(site.notes.some((n) => n.includes('日本') && n.includes('美國')));
 });
 
-test('台灣區連不上：整個更新中止，不會把網站換成壞資料', async () => {
+test('臺灣區連不上：整個更新中止，不會把網站換成壞資料', async () => {
   const { go, steam, dir } = await setup(world());
   await go();
   const before = await fs.readFile(path.join(dir, 'data', 'meta.json'), 'utf8');
   steam.down.add('TW');
-  await assert.rejects(go(new Date(+NOW + DAY)), /台灣區抓取失敗/);
+  await assert.rejects(go(new Date(+NOW + DAY)), /臺灣區抓取失敗/);
   assert.equal(await fs.readFile(path.join(dir, 'data', 'meta.json'), 'utf8'), before);
 });
 
-test('快取不見了：自動整批重抓，台灣區的最低價紀錄不會歸零', async () => {
+test('快取不見了：自動整批重抓，臺灣區的最低價紀錄不會歸零', async () => {
   const { go, one, steam, dir } = await setup(world());
   await go();
   await fs.rm(path.join(dir, 'cache'), { recursive: true });
@@ -428,7 +433,7 @@ test('免費週末：正在進行的才列，寫出現價與截止時間；沒�
     game(2120, { zh: '週末沒特價', price: { TW: [600, null, 0] }, week: [s - 100, s + 9000], reviews: 8000 }),
     game(2130, { zh: '下禮拜', price: { TW: [600, 300, END] }, week: [s + 5000, s + 9000] }),
     game(2140, { zh: '上禮拜', price: { TW: [600, 300, END] }, week: [s - 9000, s - 5000] }),
-    game(2150, { zh: '台灣沒賣', price: { US: [20, 10, END] }, week: [s - 100, s + 5000] })];
+    game(2150, { zh: '臺灣沒賣', price: { US: [20, 10, END] }, week: [s - 100, s + 5000] })];
   const { go, read } = await setup(w);
   const { site } = await go();
   const { week, gift } = await read('free.json');

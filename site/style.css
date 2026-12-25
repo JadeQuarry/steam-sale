@@ -232,7 +232,7 @@ s { text-decoration-thickness: 1px; }
 .ghead .alt { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .ghead .rate { font-size: 13.5px; }
 .ghead .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
-/* 台灣現在的價格 */
+/* 臺灣現在的價格 */
 .gbuy { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px 11px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
 .gbuy > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
 .gbuy .gbuy-label { flex-basis: 100%; font-size: 12px; color: var(--muted); }

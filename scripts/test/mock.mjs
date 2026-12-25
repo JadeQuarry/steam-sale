@@ -3,7 +3,7 @@ import { HOME } from '../lib/config.mjs';
 
 const SIGN = { TWD: (x) => `NT$ ${x}`, JPY: (x) => `¥${x}`, USD: (x) => `$${x}`, HKD: (x) => `HK$ ${x}` };
 export const MOCK_COUNTRIES = [
-  { cc: 'TW', name: '台灣', cur: 'TWD', lang: 'tchinese', sign: /NT\$/ },
+  { cc: 'TW', name: '臺灣', cur: 'TWD', lang: 'tchinese', sign: /NT\$/ },
   { cc: 'JP', name: '日本', cur: 'JPY', lang: 'japanese', sign: /¥/ },
   { cc: 'US', name: '美國', cur: 'USD', lang: 'english', sign: /^\$/ },
   { cc: 'HK', name: '香港', cur: 'HKD', sign: /HK\$/ },

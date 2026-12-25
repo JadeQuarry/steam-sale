@@ -5,7 +5,7 @@
 // tag：畫面上顯示的代碼（沒寫就用 cc）。
 // lang：順便向這個地區要哪一種語言的遊戲名稱（英文名、日文名、簡體名，搜尋時用得到）。
 export const COUNTRIES = [
-  { cc: 'TW', name: '台灣', cur: 'TWD', lang: 'tchinese', sign: /NT\$/ },
+  { cc: 'TW', name: '臺灣', cur: 'TWD', lang: 'tchinese', sign: /NT\$/ },
   { cc: 'HK', name: '香港', cur: 'HKD', sign: /HK\$/ },
   { cc: 'JP', name: '日本', cur: 'JPY', lang: 'japanese', sign: /¥/ },
   { cc: 'KR', name: '韓國', cur: 'KRW', sign: /₩/ },
@@ -62,7 +62,7 @@ export const LIMITS = {
   PAGE_SIZE: 1000, // 一頁幾款
   PAGE_STEP: 990, // 每頁往後移幾款。刻意重疊 10 款：翻頁途中有遊戲上下架時才不會漏掉
   FETCH_MINUTES: 80, // 每次更新最多花幾分鐘抓資料，沒輪到的地區沿用上次的
-  FULL_DAYS: 3, // 台灣區每隔幾天把所有遊戲（含沒特價的）連同詳細資料整批更新一次
+  FULL_DAYS: 3, // 臺灣區每隔幾天把所有遊戲（含沒特價的）連同詳細資料整批更新一次
   FULL_PER_RUN: 4, // 其他地區每次更新輪流選幾個，把沒特價的定價也更新一遍（第一次執行會全部抓齊）。一天更新一次，大約一星期輪完
   RANK_PAGES: 10, // 熱銷排行抓幾頁（一頁 1000 款）
   ITEM_LOOKUPS: 4000, // 每次最多逐一查幾款（新遊戲的詳細資料、確認特價是否真的結束）

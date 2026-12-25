@@ -3,7 +3,7 @@
 // 用法：node scripts/fetch.mjs      （GitHub Actions 每天會自動執行一次）
 //
 // 三個資料夾：
-//   state/      一定要留住的紀錄（從哪天開始追蹤、台灣區的最低價），存在 repository 的 state 分支
+//   state/      一定要留住的紀錄（從哪天開始追蹤、臺灣區的最低價），存在 repository 的 state 分支
 //   cache/      可以重抓的東西（遊戲基本資料、詳細資料、各地區價格），存在 GitHub 的快取；不見了下次會自動重抓
 //   site/data/  產生出來給網頁讀的檔
 import fs from 'node:fs/promises';
@@ -85,7 +85,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   // 上次發現「有標價、卻被 Steam 歸在免費」的遊戲（見 lib/free.mjs）：付費清單裡看不到它們，但不是下架
   const lastFree = await readJson(K('free.json'), null);
   const odd = new Set(((lastFree && lastFree.sold) || []).map((x) => x.id));
-  // 免費週末：平常要錢、這幾天可以免費玩（編號 → 截止時間）。翻台灣區的清單和熱銷排行時順便記下來
+  // 免費週末：平常要錢、這幾天可以免費玩（編號 → 截止時間）。翻臺灣區的清單和熱銷排行時順便記下來
   const week = new Map();
   const spotWeek = ({ appid, free_weekend: w }) => {
     if (w && w.start_time <= nowSec && w.end_time > nowSec) week.set(appid, w.end_time);
@@ -99,7 +99,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   } else if (meta.rates) warn('匯率來源暫時連不上，沿用上次的匯率');
   else throw new Error('拿不到匯率，而且沒有上次的匯率可用');
 
-  // ── 2. 台灣區：名稱、好評率、語言、價格 ──
+  // ── 2. 臺灣區：名稱、好評率、語言、價格 ──
   const setBase = (it, extra = 0) => {
     if (!it.name || it.visible === false) return false;
     const g = parseBase(it);
@@ -166,7 +166,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
 
   const home = countries.find((c) => c.cc === HOME);
   const homeFull = !games.size || !detail.size || today - (meta.region[HOME]?.full ?? -99) >= lim('FULL_DAYS');
-  log(`── 台灣區（${homeFull ? '全部遊戲＋詳細資料' : '只抓特價中的'}）──`);
+  log(`── 臺灣區（${homeFull ? '全部遊戲＋詳細資料' : '只抓特價中的'}）──`);
   const touched = new Set();
   const hr = await fetchRegion(home, {
     full: homeFull, data: homeFull ? DATA_FULL : DATA_BASE,
@@ -177,8 +177,8 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
       if (homeFull) setDetail(it);
     },
   });
-  if (!hr.ok) throw new Error(`台灣區抓取失敗：${hr.why}`);
-  if (hr.got < hr.total * 0.5) throw new Error(`台灣區只抓到 ${hr.got}／${hr.total} 款，這次先不更新`);
+  if (!hr.ok) throw new Error(`臺灣區抓取失敗：${hr.why}`);
+  if (hr.got < hr.total * 0.5) throw new Error(`臺灣區只抓到 ${hr.got}／${hr.total} 款，這次先不更新`);
   if (homeFull && hr.complete) {
     // 已經下架的（而且別的地區也沒有）從名單移除
     for (const [id, g] of games) if (!touched.has(id) && !odd.has(id) && !(g.f & F.NOTW)) (games.delete(id), detail.delete(id));
@@ -210,7 +210,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   }
   if (stuck.length) warn(`這次沒更新到：${stuck.join('、')}（沿用上次的價格）`);
 
-  // ── 4. 補資料：台灣沒賣、但別區在特價的遊戲；以及還沒有詳細資料的新遊戲 ──
+  // ── 4. 補資料：臺灣沒賣、但別區在特價的遊戲；以及還沒有詳細資料的新遊戲 ──
   let left = lim('ITEM_LOOKUPS');
   const unknown = new Map(); // 地區 → 編號
   const asked = new Set();
@@ -230,7 +230,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   }
   const noDetail = [...games.keys()].filter((id) => !detail.has(id)).sort((a, b) => games.get(b).r - games.get(a).r).slice(0, Math.max(0, left));
   if (noDetail.length) await getItems(http, { cc: HOME, lang: 'tchinese', ids: noDetail, data: DATA_FULL, expired, onItem: (it) => { if (it.basic_info) setDetail(it); } });
-  if (added || noDetail.length) log(`補資料：台灣區沒賣的 ${num(added)} 款、新遊戲的詳細資料 ${num(noDetail.length)} 款`);
+  if (added || noDetail.length) log(`補資料：臺灣區沒賣的 ${num(added)} 款、新遊戲的詳細資料 ${num(noDetail.length)} 款`);
 
   // ── 5. 免費遊戲（放在價格都抓完之後：在線人數要查很多次，萬一被限速也不影響價格） ──
   log('── 免費遊戲 ──');
@@ -253,7 +253,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   for (const id of rankSale.size ? sold : []) if (rankAll.has(id)) rankSale.set(id, [...rankSale.keys()].filter((x) => rankAll.get(x) < rankAll.get(id)).length - 0.5);
   {
     const all = [...freeIds, ...sold];
-    // 遊戲頁的詳細資料、搜尋用的外文名稱：缺的才補；台灣區整批更新時一起重抓
+    // 遊戲頁的詳細資料、搜尋用的外文名稱：缺的才補；臺灣區整批更新時一起重抓
     const need = all.filter((id) => homeFull || !detail.has(id));
     if (need.length) await getItems(http, { cc: HOME, lang: 'tchinese', ids: need, data: DATA_FULL, expired, onItem: (it) => { if (it.basic_info) setDetail(it); } });
     for (const [lang, k] of Object.entries(nameKey)) {

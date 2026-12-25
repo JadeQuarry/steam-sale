@@ -12,7 +12,7 @@ const PAGE = 300; // 一次讀幾筆登記（資料庫規則的上限）
 const DAY = 86400;
 
 // ───────── 文字 ─────────
-const TW = 8 * 3600; // 台灣時間
+const TW = 8 * 3600; // 臺灣時間
 const money = (v) => 'NT$' + Math.round(v).toLocaleString('en-US');
 const short = (s, n) => ([...s].length > n ? [...s].slice(0, n - 1).join('') + '…' : s);
 // 特價多半在凌晨結束，只寫日期會讓人以為還有一整天，所以連時間一起寫
@@ -34,7 +34,7 @@ const PC = {
   shard: (id, n) => Math.floor(id / 10) % n,
   open({ meta, shards, site, marks, bans, live }) {
     const k = meta.countries.findIndex((c) => c.cc === meta.home);
-    if (k < 0) throw new Error('資料裡沒有台灣區');
+    if (k < 0) throw new Error('資料裡沒有臺灣區');
     const { div } = meta.countries[k];
     return (id) => {
       const s = shards.get(PC.shard(id, meta.shards));
@@ -172,7 +172,7 @@ async function readSite(site, list, { cfg, fetch: f, get, now }) {
 export async function run({ keys, cfg, state = {}, now = new Date(), force = false, fetch: f = fetch, log = console.log, wait = 3000 }) {
   const clock = new Date(+now + TW * 1000).toISOString().slice(11, 16);
   if (!force && (clock >= '22:00' || clock < '08:30')) {
-    log(`台灣時間 ${clock}，半夜不發通知，早上再檢查。`);
+    log(`臺灣時間 ${clock}，半夜不發通知，早上再檢查。`);
     return null;
   }
   const get = reader(f, wait);

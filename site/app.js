@@ -367,7 +367,7 @@
   }
   const starBtn = (id, cls) =>
     h('button', { type: 'button', class: cls, 'data-fav': id, 'aria-pressed': String(S.favs.has(id)), 'aria-label': S.favs.has(id) ? '取消收藏' : '加入收藏', onclick: (ev) => { ev.stopPropagation(); toggleFav(id); } }, svg(STAR));
-  // 台灣區現在的價格（收藏與紅點用）
+  // 臺灣區現在的價格（收藏與紅點用）
   const homeRow = (entry) => priceRows(entry).find((x) => x.c.cc === S.meta.home);
   async function refreshDots() {
     refreshGiftDot();
@@ -802,7 +802,7 @@
   const note = (title, text, href, label) => h('div', { class: 'gnote' }, h('p', null, h('b', null, title), text), href ? extLink(href, 'btn-link', label) : null);
   const noInfo = (g, what) => note(g.info === false ? '讀不到這款遊戲的詳細資料' : `這款遊戲還沒有${what}資料`, g.info === false ? '請檢查網路後再試一次。' : '新上架的遊戲要等下一次更新才會補上。', steamUrl(g.id), '到 Steam 商店看 ↗');
 
-  // ── 價格：台灣的最低紀錄，以及各地區由便宜排到貴（可以選要列哪些國家，pick.js）──
+  // ── 價格：臺灣的最低紀錄，以及各地區由便宜排到貴（可以選要列哪些國家，pick.js）──
   let PICK = null;
   // 免費遊戲沒有價格好比，改成說明要不要另外花錢、有多少人在玩
   function freePanel(g) {
@@ -1007,7 +1007,7 @@
         row('Steam Deck', DECK_TEXT[deckOf(f)]),
         row('Steam 主機', MACHINE_TEXT[d.k || 0]),
         row('功能', feats.length ? h('ul', { class: 'feats' }, feats.map((x) => h('li', { text: x }))) : ''),
-        row('台灣分級', d.g && d.g[0] === 13 ? [X.CSRR[d.g[1]] || d.g[1], d.g.length > 2 ? `：${d.g.slice(2).join('、')}` : ''].join('') : ''),
+        row('臺灣分級', d.g && d.g[0] === 13 ? [X.CSRR[d.g[1]] || d.g[1], d.g.length > 2 ? `：${d.g.slice(2).join('、')}` : ''].join('') : ''),
         row('內容提醒', (d.z || []).map((x) => X.WARN[x]).filter(Boolean).join('、'))),
       h('div', { class: 'gfoot' }, h('p', null, '資料來源：Steam 商店。電腦配備需求請到 Steam 商店頁看。')),
     ];
@@ -1135,7 +1135,7 @@
       h('button', { type: 'button', class: 'card-main' + (img === undefined ? ' plain' : ''), onclick: () => openGame(id, { n }) },
         img === undefined ? null : thumb(id, isAdult(f, mark) ? null : img, n),
         h('span', { class: 'info' }, h('span', { class: 'title', text: n }), e ? h('span', { class: 'sub', text: e }) : null, reviewLine(q, r)),
-        h('span', { class: 'price' }, now < 0 ? h('span', { class: 'local', text: '台灣沒有販售' }) : [bigPrice(on ? now : reg, true), on ? h('span', { class: 'local' }, h('s', null, `NT$${nt(reg)}`)) : null]),
+        h('span', { class: 'price' }, now < 0 ? h('span', { class: 'local', text: '臺灣沒有販售' }) : [bigPrice(on ? now : reg, true), on ? h('span', { class: 'local' }, h('s', null, `NT$${nt(reg)}`)) : null]),
         h('span', { class: 'foot' }, on ? h('span', { class: 'tag pct', text: `−${pct}%` }) : null, zhTag(f), partyTag(f), markTags(mark), deckTag(f), on ? h('span', { class: 'when' + (endText(end).soon ? ' soon' : ''), text: endText(end).text }) : now < 0 || f & F.FREE ? null : h('span', { class: 'when', text: '目前沒有特價' }))),
       starBtn(id, 'star'));
   }
@@ -1219,7 +1219,7 @@
     list.sort((a, b) => pct(b) - pct(a) || (b.e ? b.e.r : -1) - (a.e ? a.e.r : -1));
     const n = list.filter((x) => pct(x)).length;
     view.replaceChildren(
-      h('p', { class: 'count', text: `收藏 ${list.length} 款，${n ? `其中 ${n} 款台灣區正在特價` : '目前都沒有特價'}` }),
+      h('p', { class: 'count', text: `收藏 ${list.length} 款，${n ? `其中 ${n} 款臺灣區正在特價` : '目前都沒有特價'}` }),
       PUSH ? PUSH.box() : '',
       h('div', { class: 'rowlist' }, list.map(({ id, e, home }) => {
         if (!e) return h('div', { class: 'card' }, h('div', { class: 'result' }, h('span', { class: 'title', text: `編號 ${id} 目前沒有資料` }), h('span', { class: 'meta', text: '可能已下架，或暫時讀不到。按右邊星號可以移除。' })), starBtn(id, 'star'));
@@ -1594,7 +1594,7 @@
           h('li', null, `「特價」：預設只列熱門的（評論 ${m.hotReviews} 則以上，或正在熱銷），切到「全部」會連冷門的一起列。可依熱銷、折扣、價格、評價、截止時間排序。`),
           m.free ? h('li', null, `「免費」：先列出「一直免費」的熱門遊戲。「推薦」是玩的人多、好評又有 ${m.free.good}% 以上的，也可以改看最多人玩、評價最好、最新上市。`) : null,
           m.free ? h('li', null, '「免費」最上面可以換成「限時免費」：平常要錢、暫時免費的遊戲。有的領了就是你的，「免費週末」只能玩到截止。有這種遊戲時，底下的「免費」會出現紅點。') : null,
-          h('li', null, '點任何一款遊戲：「價格」是台灣現價、最低紀錄與各地區對照；「語言」分介面、語音、字幕；「評論」是 Steam 好評率' + (siteOn('tags') ? '、玩家標籤' : '') + '與外部評價；「資訊」是廠商、標籤、Steam Deck 等；「畫面」是預告片與截圖。'),
+          h('li', null, '點任何一款遊戲：「價格」是臺灣現價、最低紀錄與各地區對照；「語言」分介面、語音、字幕；「評論」是 Steam 好評率' + (siteOn('tags') ? '、玩家標籤' : '') + '與外部評價；「資訊」是廠商、標籤、Steam Deck 等；「畫面」是預告片與截圖。'),
           h('li', null, '遊戲頁的價格清單上方有「選擇國家」，可以只列出你想看的國家。選好的只存在這台裝置。'),
           h('li', null, '「搜尋比價」：沒在特價的遊戲也查得到。'),
           h('li', null, '星號：收藏想買的遊戲，之後在「收藏」看有沒有特價。只存在這台裝置的瀏覽器裡' + (PUSH ? '，開啟通知的話例外' : '') + '。'),
@@ -1603,7 +1603,7 @@
           h('li', null, '想像 app 一樣開啟：iPhone、iPad 用 Safari 開這個網頁，按「分享」再選「加入主畫面」。'))),
       !PUSH ? null : h('section', null, h('h2', null, '特價通知'),
         h('ul', null,
-          h('li', null, '在「收藏」頁最上面按「開啟通知」。收藏的遊戲在台灣區開始特價時，會跳出遊戲名稱、折扣、價格和截止時間，點了就打開那款遊戲。'),
+          h('li', null, '在「收藏」頁最上面按「開啟通知」。收藏的遊戲在臺灣區開始特價時，會跳出遊戲名稱、折扣、價格和截止時間，點了就打開那款遊戲。'),
           h('li', null, 'iPhone、iPad 要先把這個網頁加入主畫面，再從那個圖示打開來按。每台裝置要各自開啟。'),
           h('li', null, '每天早上 9 點左右檢查一次，每款遊戲每一波特價只通知一次。同時超過三款就合成一則。'),
           h('li', null, '開啟後，這台裝置的收藏清單和通知位址會加密存到資料庫，只有發通知的程式解得開。按「關閉」就會刪掉。'))),
@@ -1626,7 +1626,7 @@
         m.notes.length ? h('ul', { class: 'muted' }, m.notes.map((w) => h('li', null, w))) : null),
       h('section', null, h('h2', null, '要留意的地方'),
         h('ul', null,
-          h('li', null, '台幣金額是用匯率換算的參考值，沒有算海外交易手續費。台灣區是 Steam 的實際台幣定價，不用換算。'),
+          h('li', null, '台幣金額是用匯率換算的參考值，沒有算海外交易手續費。臺灣區是 Steam 的實際台幣定價，不用換算。'),
           h('li', null, '價格是遊戲本身單買的價格。有時買組合包更便宜，可以到 Steam 商店頁往下找。'),
           h('li', null, '只收錄遊戲本體，沒有追加內容和軟體。' + (m.free ? `免費遊戲只收最熱門的 ${m.free.n} 款。` : '')),
           m.free ? h('li', null, '免費遊戲的在線人數是更新當下查的，不是即時的。') : null,
