@@ -3,6 +3,7 @@
 // 執行紀錄和狀態檔都是公開的，所以只能寫數量；記號要用 markOf() 打亂，看不出是誰、哪一款遊戲。
 import '../../site/tags.js';
 import { markOf, okHost, open, send } from './push.mjs';
+import { makerShard } from './makers.mjs';
 
 const HOME = 'https://jadequarry.github.io';
 const MAX_EACH = 3; // 一次開始特價的超過幾款，就合成一則
@@ -31,7 +32,7 @@ const PC = {
   id: 'pc', name: 'SSShop PC', url: `${HOME}/steam-sale/`, docs: ['pcsite', 'pcgames'],
   okFav: (x) => Number.isSafeInteger(x) && x > 0,
   shard: (id, n) => Math.floor(id / 10) % n,
-  open({ meta, shards, site, marks, live }) {
+  open({ meta, shards, site, marks, bans, live }) {
     const k = meta.countries.findIndex((c) => c.cc === meta.home);
     if (k < 0) throw new Error('資料裡沒有台灣區');
     const { div } = meta.countries[k];
@@ -39,7 +40,7 @@ const PC = {
       const s = shards.get(PC.shard(id, meta.shards));
       const e = s.G[id];
       const m = marks['est' + id.toString(36).padStart(2, '0')] || {};
-      if (!e || m.h || (site.off.includes('adult') && isAdult(m, !!(e.f & 64)))) return null;
+      if (!e || m.h || bans.has(id) || (site.off.includes('adult') && isAdult(m, !!(e.f & 64)))) return null;
       const p = e.p[k];
       const end = p && p.length > 1 ? s.E[p[3]] || 0 : 0;
       const deals = p && p.length > 1 && live(end) ? [{ m: String(id), pct: p[2], now: p[0] / div, reg: p[1] / div, twd: p[0] / div, end }] : [];
@@ -58,7 +59,7 @@ const SW = {
   shard: (key, n) => [...key].reduce((x, ch) => (x * 31 + ch.charCodeAt(0)) >>> 0, 0) % n,
   // 配對有變動時，舊代碼會指到新的那一筆，那一筆可能在另一個檔案
   moved: (key, shards, n) => ((shards.get(SW.shard(key, n)) || {})[key] || {}).r,
-  open({ meta, shards, site, marks, live }) {
+  open({ meta, shards, site, marks, bans, live }) {
     const byCode = new Map(); // 同一款遊戲在各地區的代碼都指到管理員的標記
     for (const [id, m] of Object.entries(marks)) for (const c of [id, ...(Array.isArray(m.k) ? m.k : [])]) byCode.set(c, { ...byCode.get(c), ...m, ...(m.h || (byCode.get(c) || {}).h ? { h: 1 } : {}) });
     return (fav) => {
@@ -68,7 +69,7 @@ const SW = {
       const e = (shards.get(SW.shard(key, meta.shards)) || {})[key];
       if (!e || !e.c) return null;
       const m = codes.map((c) => byCode.get(c)).find(Boolean) || {};
-      if (m.h || (site.off.includes('adult') && isAdult(m, ADULT_RE.test(e.n.filter(Boolean).join(' '))))) return null;
+      if (m.h || bans.has(key) || (site.off.includes('adult') && isAdult(m, ADULT_RE.test(e.n.filter(Boolean).join(' '))))) return null;
       const rows = [];
       for (const c of meta.countries) {
         const p = e.c[c.cc];
@@ -147,8 +148,16 @@ async function readSite(site, list, { cfg, fetch: f, get, now }) {
     for (let i = 0; i < need.length; i += 8) await Promise.all(need.slice(i, i + 8).map(async (n) => shards.set(n, await file(`cmp/${n}.json`))));
     want = new Set(site.moved ? [...want].map((x) => site.moved(x, shards, meta.shards)).filter(Boolean) : []);
   }
+  // 廠商黑名單：設定裡只有廠商代號，它有哪些遊戲要查資料檔
+  const bans = new Set();
+  if (meta.mk) {
+    for (const code of Object.keys(conf.games).map((x) => (/^mk_([0-9a-z]{1,6})$/.exec(x) || [])[1]).filter(Boolean)) {
+      const x = (await file(`mk/${makerShard(code, meta.mk)}.json`))[code];
+      for (const id of x ? x.k : []) bans.add(id);
+    }
+  }
   const off = Array.isArray(conf.site.off) ? conf.site.off : [];
-  return site.open({ meta, shards, site: { off }, marks: conf.games, live: (end) => !end || end * 1000 > now });
+  return site.open({ meta, shards, site: { off }, marks: conf.games, bans, live: (end) => !end || end * 1000 > now });
 }
 
 // ───────── 主程式 ─────────

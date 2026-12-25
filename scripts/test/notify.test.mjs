@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { loadKeys, open } from '../lib/push.mjs';
+import { makerId, makerShard } from '../lib/makers.mjs';
 import { run } from '../lib/notify.mjs';
 import '../../site/push.js';
 
@@ -58,6 +59,7 @@ class World {
     this.phones.set(phone.endpoint, phone);
     this.docs.set(id, { d: await seal(box, id, { s: phone.keys, f, k, u }), at });
   }
+  makers = {}; // 網站 → { 廠商代號: [遊戲代碼] }
   async fetch(url, o = {}) {
     const json = (x) => new Response(JSON.stringify(x), { status: 200 });
     const u = new URL(url);
@@ -79,8 +81,10 @@ class World {
     }
     const m = u.pathname.match(/^\/(steam|eshop)-sale\/data\/(.+)$/);
     if (!m) return new Response('x', { status: 404 });
+    const mk = m[2].match(/^mk\/(\d+)\.json$/);
+    if (mk) return json(Object.fromEntries(Object.entries(this.makers[m[1]] || {}).filter(([id]) => makerShard(id, 8) === Number(mk[1])).map(([id, k]) => [id, { m: 'x', k, n: k.map(String) }])));
     if (m[1] === 'steam') {
-      if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), home: 'TW', shards: 4, countries: [{ cc: 'HK', div: 100, ok: true }, { cc: 'TW', div: 1, ok: true }] });
+      if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), home: 'TW', shards: 4, mk: 8, countries: [{ cc: 'HK', div: 100, ok: true }, { cc: 'TW', div: 1, ok: true }] });
       const n = Number(m[2].match(/cmp\/(\d+)\.json/)[1]);
       const E = [];
       const G = {};
@@ -92,7 +96,7 @@ class World {
       return json({ E, G });
     }
     const shard = (key, n) => [...key].reduce((x, ch) => (x * 31 + ch.charCodeAt(0)) >>> 0, 0) % n;
-    if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), shards: 4, rates: { TWD: 1, HKD: 4, JPY: 0.2, USD: 32 }, countries: [{ cc: 'TW', name: '台灣', cur: 'TWD' }, { cc: 'HK', name: '香港', cur: 'HKD' }, { cc: 'JP', name: '日本', cur: 'JPY' }, { cc: 'US', name: '美國', cur: 'USD' }] });
+    if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), shards: 4, mk: 8, rates: { TWD: 1, HKD: 4, JPY: 0.2, USD: 32 }, countries: [{ cc: 'TW', name: '台灣', cur: 'TWD' }, { cc: 'HK', name: '香港', cur: 'HKD' }, { cc: 'JP', name: '日本', cur: 'JPY' }, { cc: 'US', name: '美國', cur: 'USD' }] });
     const n = Number(m[2].match(/cmp\/(\d+)\.json/)[1]);
     return json(Object.fromEntries(Object.entries(this.sw).filter(([k]) => shard(k, 4) === n).map(([k, g]) => [k, g.r ? g : { n: g.n, c: Object.fromEntries(Object.entries(g.c).map(([cc, [reg, sale, end]]) => [cc, [parseInt(k, 36), reg, sale || 0, end || 0]])) }])));
   }
@@ -226,6 +230,23 @@ test('管理員隱藏的、關掉成人向時的成人向遊戲，不會出現�
   await w.go();
   assert.match(p.take()[0].b, /^收藏的 1 款裡，現在有 1 款/);
   assert.match(q.take()[0].b, /^收藏的 1 款裡，現在有 1 款/);
+});
+
+test('廠商黑名單上的遊戲不會出現在通知裡，兩個網站的名單分開', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  const q = new Phone('b');
+  const bad = makerId('17Studio');
+  const other = makerId('別家');
+  w.pc = { 730: { n: '黑名單', tw: [1, 2, 50, END] }, 20: { n: '普通', tw: [1, 2, 50, END] } };
+  w.sw = { h1: { r: 'e1' }, e1: { n: ['黑名單'], c: { TW: [2, 1, END] } }, h2: { n: ['普'], c: { TW: [2, 1, END] } }, h3: { n: ['也普'], c: { TW: [2, 1, END] } } };
+  w.makers = { steam: { [bad]: [730], [other]: [20] }, eshop: { [bad]: ['e1'], [other]: ['h3'] } };
+  w.config = { pcgames: { g: { ['mk_' + bad]: { v: 1 } } }, games: { g: { ['mk_' + bad]: { v: 1 } } } };
+  await w.add('pc_U1', p, [730, 20]);
+  await w.add('sw_U1', q, ['h1', 'h2', 'h3']);
+  await w.go();
+  assert.match(p.take()[0].b, /^收藏的 1 款裡，現在有 1 款/);
+  assert.match(q.take()[0].b, /^收藏的 2 款裡，現在有 2 款/);
 });
 
 test('半夜不發，等到早上；手動執行不受限制', async () => {

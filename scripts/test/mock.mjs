@@ -19,7 +19,7 @@ export function game(id, o = {}) {
     id, zh: o.zh || `遊戲${id}`, en: o.en || `Game ${id}`, ja: o.ja || o.en || `Game ${id}`, sc: o.sc || o.en || `Game ${id}`,
     reviews: o.reviews ?? 500, pct: o.pct ?? 90, zhReviews: o.zhReviews ?? 20, zhPct: o.zhPct ?? 80,
     langs: o.langs || [0, 7], audio: o.audio || [0], tags: o.tags || [19, 21], desc: o.desc || [], cats: o.cats || [2, 28], deck: o.deck ?? 3, hidden: !!o.hidden,
-    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000, free: !!o.free, players: o.players, keep: o.keep || 0, odd: !!o.odd, week: o.week, lost: !!o.lost, type: o.type || 0,
+    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000, free: !!o.free, players: o.players, keep: o.keep || 0, odd: !!o.odd, week: o.week, lost: !!o.lost, type: o.type || 0, pub: o.pub, dev: o.dev,
   };
 }
 
@@ -71,7 +71,7 @@ export class MockSteam {
       it.assets = { asset_url_format: `steam/apps/${g.id}/\${FILENAME}?t=1`, small_capsule: g.id % 20 ? `${H(g.id)}/capsule_231x87_tchinese.jpg` : 'capsule_231x87.jpg', header: `${H(g.id + 1)}/header_alt_assets_3.jpg` };
     }
     if (data.include_basic_info) {
-      it.basic_info = { short_description: `${g.zh}的介紹。`, publishers: [{ name: '發行商' }], developers: [{ name: '開發商' }] };
+      it.basic_info = { short_description: `${g.zh}的介紹。`, publishers: [{ name: g.pub || '發行商' }], developers: [{ name: g.dev || '開發商' }] };
       it.screenshots = { all_ages_screenshots: [2, 1].map((k) => ({ filename: `steam/apps/${g.id}/${H(k)}/ss_${H(k)}.jpg?t=1`, ordinal: k })), mature_content_screenshots: [{ filename: 'x', ordinal: 3 }] };
       it.trailers = { highlights: [{ all_ages: true, screenshot_medium: `257/${H(9)}/movie_600x337.jpg`, adaptive_trailers: [{ encoding: 'hls_h264', cdn_path: `${g.id}/55/${H(8)}/1700/hls_264_master.m3u8` }] }] };
       it.game_rating = { rating: 'C15', agency: 13, descriptors: ['暴力'] };

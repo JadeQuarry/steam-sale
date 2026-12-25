@@ -9,6 +9,7 @@ import { run } from '../fetch.mjs';
 import { packAsset, unpackAsset, packShot, unpackShot, packTrailer, unpackTrailer, shardOf } from '../lib/pack.mjs';
 import { parseBase, parsePrice, parseSingle, F } from '../lib/steam.mjs';
 import { aliasOf } from '../lib/build.mjs';
+import { makerId, makerShard } from '../lib/makers.mjs';
 import { MockSteam, MOCK_COUNTRIES, game } from './mock.mjs';
 
 const NOW = new Date('2026-12-25T06:00:00Z');
@@ -177,6 +178,13 @@ test('第一次執行：全部遊戲都進來，特價清單、比價、搜尋�
   assert.equal(info.y.length, 1);
   assert.deepEqual(info.g, [13, 'C15', '暴力']);
   assert.equal(info.L[0], 2 ** 0 + 2 ** 7);
+  // 廠商對照：發行商、開發商都查得到這款遊戲
+  for (const who of ['發行商', '開發商']) {
+    const x = (await read(`mk/${makerShard(makerId(who), site.mk)}.json`))[makerId(who)];
+    assert.equal(x.m, who);
+    assert.equal(x.n[x.k.indexOf(10)], '中文名1');
+  }
+  assert.ok((await read('makers.json')).some((x) => x[0] === '發行商' && x[1] === makerId('發行商')));
 });
 
 test('第二次執行只抓特價的；特價結束、漏抓、改價都處理正確', async () => {

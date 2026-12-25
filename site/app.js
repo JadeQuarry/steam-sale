@@ -227,6 +227,34 @@
     return S.site.block.some((w) => normQ(w) && t.includes(normQ(w)));
   };
 
+  // 廠商黑名單（管理員設定的）：這家廠商的遊戲對所有人都當作不存在。
+  // 所有人都讀得到的設定裡只放廠商代號，不放名稱；哪些遊戲是它的，要查資料檔 mk/（見 scripts/lib/makers.mjs）
+  const MAKER = /^mk_([0-9a-z]{1,6})$/;
+  const banCodes = () => Object.keys(S.marks).map((k) => S.marks[k] && (MAKER.exec(k) || [])[1]).filter(Boolean);
+  const loadMaker = async (code) => {
+    const n = parseInt(code, 36) % S.meta.mk;
+    if (!S.makers[n]) S.makers[n] = getJson(`mk/${n}.json`).catch((e) => ((S.makers[n] = null), Promise.reject(e)));
+    return (await S.makers[n])[code] || null;
+  };
+  const indexBans = () => { S.banIds = new Set(banCodes().flatMap((c) => S.bans[c] || [])); };
+  // 查出黑名單上每一家有哪些遊戲；讀不到的沿用上次的。有變動就回傳 true
+  async function loadBans() {
+    if (!S.meta || !S.meta.mk) return false;
+    const next = {};
+    await Promise.all(banCodes().map(async (c) => {
+      try {
+        next[c] = ((await loadMaker(c)) || { k: [] }).k;
+      } catch {
+        if (S.bans[c]) next[c] = S.bans[c];
+      }
+    }));
+    const changed = JSON.stringify(Object.entries(next).sort()) !== JSON.stringify(Object.entries(S.bans).sort());
+    S.bans = next;
+    store.set('bans', next);
+    indexBans();
+    return changed;
+  }
+
   let siteAt = 0;
   function useSite(site, marks) {
     const next = tidySite(site);
@@ -235,13 +263,17 @@
     S.site = next;
     S.marks = m;
     indexMarks();
+    indexBans();
     store.set('site', next);
     store.set('marks', m);
     return changed;
   }
   S.site = tidySite(store.get('site', null));
   S.marks = store.get('marks', null) || {};
+  S.makers = {};
+  S.bans = store.get('bans', null) || {};
   indexMarks();
+  indexBans();
   // 讀最新的全站設定；讀不到（沒網路、額度用完）就沿用上次的
   async function loadSite() {
     const T = playerTags();
@@ -249,7 +281,8 @@
     siteAt = Date.now();
     try {
       const { site, games } = await T.getSite();
-      return useSite(site, games);
+      const changed = useSite(site, games);
+      return (await loadBans()) || changed;
     } catch {
       return false;
     }
@@ -341,7 +374,7 @@
     const dot = $('#favDot');
     if (!S.favs.size) return void (dot.hidden = true);
     const list = await Promise.all([...S.favs].map((id) => getEntry(id).catch(() => null)));
-    dot.hidden = !list.some((e) => e && !banned(e.f, markOf(e.id)) && (homeRow(e) || {}).sale);
+    dot.hidden = !list.some((e) => e && !S.banIds.has(e.id) && !banned(e.f, markOf(e.id)) && (homeRow(e) || {}).sale);
   }
 
   // ───────── 標籤小方塊 ─────────
@@ -369,7 +402,7 @@
   const adultToggle = (redraw) => (siteOn('adult') ? toggle('hideAdult', '隱藏成人向', '依 Steam 官方的成人內容標示與站長的標記判斷', () => { redraw(); refreshGiftDot(); }, true) : null);
   const passes = (r) => (!S.hideAdult || !isAdult(r.f, markOf(r.id))) && (!picked('zh') || r.f & (F.TC | F.SC)) && (!picked('party') || r.f & F.PARTY) && (!picked('deck') || deckOf(r.f) >= 2);
   // 不喜歡的遊戲、管理員隱藏或關掉的，一律當作不存在
-  const visible = (r) => !nopeIds.has(r.id) && !banned(r.f, markOf(r.id));
+  const visible = (r) => !nopeIds.has(r.id) && !S.banIds.has(r.id) && !banned(r.f, markOf(r.id));
 
   // ───────── 特價清單 ─────────
   const SORTS = [['hot', '最熱銷'], ['pct', '折扣最多'], ['price', '價格最低'], ['rate', '評價最好'], ['end', '即將結束'], ['new', '最新特價'], ['rel', '最新上市'], ['name', '依名稱']];
@@ -676,7 +709,7 @@
     }
     const admin = canAdmin();
     const mark = markOf(id);
-    const gone = banned(entry.f, mark);
+    const gone = S.banIds.has(id) || banned(entry.f, mark);
     if (gone && !admin) { // 直接開網址也一樣看不到（管理員還是能打開，才有辦法恢復）
       body.replaceChildren(top('', false), h('div', { class: 'state' }, h('b', { id: 'gameTitle' }, '這款遊戲沒有開放顯示'), '可以按左上角返回，看其他遊戲。'));
       return;
@@ -714,7 +747,7 @@
       tabs.querySelector('[aria-selected="true"]').focus();
     });
     const notes = h('div', { class: 'gmark' },
-      gone ? h('p', { class: 'gone' }, h('b', null, '其他人看不到這款遊戲'), mark.h ? '你把它隱藏了，在下面可以恢復。' : '它是成人向，而成人向目前是關掉的。') : null,
+      gone ? h('p', { class: 'gone' }, h('b', null, '其他人看不到這款遊戲'), mark.h ? '你把它隱藏了，在下面可以恢復。' : S.banIds.has(id) ? '它的廠商在「廠商黑名單」上，到「管理員設定」可以拿掉。' : '它是成人向，而成人向目前是關掉的。') : null,
       mark.r ? h('p', { class: 'gsay' }, h('b', null, '站長推薦：'), mark.r) : null);
     // 管理員在這一頁改了標記之後，重畫這一頁與底下的清單
     const redo = () => {
@@ -1137,7 +1170,7 @@
       const hits = [];
       for (const d of packs) {
         for (let i = 0; i < d.id.length && hits.length < 80; i++) {
-          if (!d.k[i].includes(q) || nopeIds.has(d.id[i])) continue;
+          if (!d.k[i].includes(q) || nopeIds.has(d.id[i]) || S.banIds.has(d.id[i])) continue;
           const m = markOf(d.id[i]);
           if (banned(d.f[i], m) || (S.hideAdult && isAdult(d.f[i], m))) continue;
           hits.push({ id: d.id[i], n: d.n[i], e: d.e[i] || '', r: d.r[i], q: d.q[i], f: d.f[i], now: d.s[i], reg: d.o[i] || d.s[i], pct: d.c[i], end: d.t[i], exact: d.k[i].startsWith(q) });
@@ -1162,7 +1195,7 @@
 
   // ───────── 收藏 ─────────
   function nopeSection() {
-    const list = S.nopes.filter((x) => !banned(x.x ? F.ADULT : 0, markOf(x.id)));
+    const list = S.nopes.filter((x) => !S.banIds.has(x.id) && !banned(x.x ? F.ADULT : 0, markOf(x.id)));
     if (!list.length) return '';
     return h('section', { class: 'nopes' },
       h('h2', null, `不喜歡的遊戲（${list.length} 款，已不再顯示）`),
@@ -1177,7 +1210,7 @@
     view.replaceChildren(h('p', { class: 'state', text: '正在整理收藏的遊戲…' }));
     const all = await Promise.all(ids.map(async (id) => ({ id, e: await getEntry(id).catch(() => undefined) })));
     if (S.tab !== 'fav') return;
-    const list = all.filter((x) => !x.e || !banned(x.e.f, markOf(x.id)));
+    const list = all.filter((x) => !S.banIds.has(x.id) && (!x.e || !banned(x.e.f, markOf(x.id))));
     if (!list.length) return empty();
     for (const x of list) x.home = x.e ? homeRow(x.e) : null;
     const pct = (x) => (x.home && x.home.pct) || 0;
@@ -1369,6 +1402,70 @@
       draw();
     });
 
+    // 廠商黑名單：按名稱展開看有哪些遊戲，按叉叉拿掉；打名稱找廠商，按「加入」
+    const makers = adminGroup(T, '廠商黑名單', false, (body, { run, say }) => {
+      const ul = h('ul', { class: 'tag-recent makers' });
+      const hits = h('ul', { class: 'tag-recent maker-hits' });
+      const input = h('input', { type: 'search', id: 'makerName', placeholder: '例如：17Studio', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search' });
+      let names = null; // [名稱, 代號, 幾款]，由多到少
+      const set = async (code, on, done) => {
+        const ok = await run(async () => {
+          await T.setGames({ ['mk_' + code]: on ? { v: 1 } : null });
+          const next = { ...S.marks };
+          if (on) next['mk_' + code] = { v: 1 };
+          else delete next['mk_' + code];
+          useSite(S.site, next);
+          await loadBans();
+        }, done);
+        if (!ok) return;
+        refreshDots();
+        draw();
+        find();
+      };
+      const draw = async () => {
+        const codes = banCodes();
+        if (!codes.length) return ul.replaceChildren(h('li', { class: 'muted', text: '還沒有。' }));
+        const got = await Promise.all(codes.map((c) => loadMaker(c).catch(() => undefined)));
+        ul.replaceChildren(...codes.map((c, i) => {
+          const x = got[i];
+          const name = x ? x.m : `代號 ${c}`;
+          const games = h('ul', { hidden: true });
+          const open = h('button', { type: 'button', class: 'mark-open', 'aria-expanded': 'false', onclick: () => {
+            if (!x) return;
+            if (!games.firstChild) games.append(...x.k.map((id, j) => [id, x.n[j]]).sort((a, b) => a[1].localeCompare(b[1], 'zh-Hant', { numeric: true })).map(([id, t]) => h('li', null, h('button', { type: 'button', text: t, onclick: () => openGame(id, { n: t }) }))));
+            games.hidden = !games.hidden;
+            open.setAttribute('aria-expanded', String(!games.hidden));
+          } }, h('b', { text: name }), h('span', { text: x ? `${int(x.k.length)} 款，按這裡看有哪些` : x === null ? '目前沒有它的遊戲' : '現在讀不到它的遊戲' }));
+          return h('li', null, open, h('button', { type: 'button', class: 'ptag-del', 'aria-label': `拿掉「${name}」`, onclick: () => set(c, false, `已拿掉「${name}」，它的遊戲會恢復顯示。`) }, svg(CLOSE)), games);
+        }));
+      };
+      const find = async () => {
+        const q = normQ(input.value);
+        if (!q) return hits.replaceChildren();
+        if (!names) {
+          hits.replaceChildren(h('li', { class: 'muted', text: '正在讀取廠商名單…' }));
+          try {
+            names = (await getJson('makers.json')).map((x) => [...x, normQ(x[0])]);
+          } catch {
+            return hits.replaceChildren(h('li', { class: 'muted', text: '讀不到廠商名單，請檢查網路後再試一次。' }));
+          }
+          return find();
+        }
+        const on = banCodes();
+        const found = names.filter((x) => x[3].includes(q)).sort((a, b) => (b[3] === q) - (a[3] === q)).slice(0, 8);
+        hits.replaceChildren(...(found.length ? found.map(([name, code, n]) => h('li', null, h('b', { text: name }), h('span', { text: `${int(n)} 款` }),
+          on.includes(code) ? h('span', { class: 'muted', text: '已在名單上' })
+            : h('button', { type: 'button', class: 'toggle', 'aria-label': `把「${name}」加入黑名單`, onclick: () => (on.length >= 100 ? (say.textContent = '最多 100 家，先拿掉一些再加。') : set(code, true, `已加入「${name}」，它的 ${int(n)} 款遊戲都不再顯示。${LATER}`)) }, '加入')))
+          : [h('li', { class: 'muted', text: '找不到這家廠商。名稱要跟遊戲頁「資訊」分頁寫的一樣。' })]));
+      };
+      input.addEventListener('input', find);
+      body.append(h('p', { class: 'muted', text: '名單上的廠商，所有遊戲都不顯示：清單、搜尋、收藏、通知都沒有，之後出的新遊戲也會自動隱藏。' }), ul,
+        h('label', { class: 'fld' }, h('span', null, '找廠商'), input), hits,
+        h('p', { class: 'muted', text: '這份名單只有管理員看得到。網站的資料是公開的，懂程式的人仍可能推算出來。' }));
+      if (S.meta.mk) draw();
+      else body.replaceChildren(h('p', { class: 'muted', text: '廠商資料還沒準備好，等下一次資料更新就能用。' }));
+    });
+
     const recent = adminGroup(T, '最近留下的玩家標籤', false, (body, { run }) => {
       body.replaceChildren(h('p', { class: 'muted', text: '正在讀取…' }));
       (async () => {
@@ -1421,7 +1518,7 @@
       load().catch((e) => ul.replaceChildren(h('li', { class: 'muted', text: e && (e.kind === 'net' || e.kind === 'quota') ? tagErr(e) : '現在讀不到名單，請稍後再試一次。' })));
     });
     view.replaceChildren(h('div', { class: 'prose admin' }, h('section', null, h('h2', null, '管理員設定'), h('p', { class: 'muted' }, '這裡改的是所有人看到的內容，按了就會儲存。只影響 SSShop PC，不會動到任天堂版的 SSShop。')),
-      switches, notice, marks, cats, first, words, recent, devices));
+      switches, notice, marks, makers, cats, first, words, recent, devices));
   }
 
   // ── 遊戲頁的「管理這款遊戲」：只有管理員看得到 ──

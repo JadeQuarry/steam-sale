@@ -6,6 +6,7 @@
 //   search/a、search/b    搜尋用的所有遊戲（a＝熱門，b＝其餘）
 //   cmp/0…1023            一款遊戲在各地區的價格（點進遊戲或看收藏時才讀其中一個檔）
 //   info/0…1023           一款遊戲的介紹、語言、截圖
+//   mk/0…127、makers      哪家廠商有哪些遊戲（見 makers.mjs）
 //   free                  熱門免費遊戲（照推薦順序排）、限時免費（gift）、免費週末（week）
 import fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -14,6 +15,7 @@ import { onSale, P, O, C, E, LOW, LD, SD } from './prices.mjs';
 import { shardOf } from './pack.mjs';
 import { F } from './steam.mjs';
 import { HOME } from './config.mjs';
+import { Makers } from './makers.mjs';
 
 // 簡體字 → 繁體字（一字對一字，只用在搜尋的別名）
 const S2T = new Map();
@@ -183,6 +185,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
   const cmp = Array.from({ length: SHARDS }, () => ({ E: new Map(), G: {} }));
   const info = Array.from({ length: SHARDS }, () => []);
   let withInfo = 0;
+  const makers = new Makers();
   for (const [id, g] of gameOf) {
     const n = shardOf(id, SHARDS);
     const sh = cmp[n];
@@ -207,12 +210,16 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     if (d) {
       info[n].push(`"${id}":${d}`);
       withInfo++;
+      const { p: pub = [], v: dev = [] } = JSON.parse(d);
+      makers.add(id, g.n, [...pub, ...dev]);
     }
   }
   for (let n = 0; n < SHARDS; n++) {
     await write(`cmp/${n}.json`, { E: [...cmp[n].E.keys()], G: cmp[n].G });
     await fs.writeFile(path.join(outDir, `info/${n}.json`), `{${info[n].join(',')}}`);
   }
+  const MK = lim('MAKER_SHARDS');
+  await makers.write(outDir, MK);
   if (tagNames) await write('tags.json', tagNames);
 
   // 大特賣：多數特價在同一個時間結束時，在清單上方提醒
@@ -231,7 +238,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
 
   const out = {
     v: 1, updated: new Date(nowSec * 1000).toISOString(), since: meta.since, histMinDays: lim('HISTORY_MIN_DAYS'), histOk,
-    rates: meta.rates, ratesDate: meta.ratesDate, countries: outCountries, home: HOME, shards: SHARDS,
+    rates: meta.rates, ratesDate: meta.ratesDate, countries: outCountries, home: HOME, shards: SHARDS, mk: MK,
     hotReviews: lim('HOT_REVIEWS'), on: parts.map((x) => x.length), search: { a: sets.a.length, b: sets.b.length },
     games: gameOf.size, withInfo, bulk, free: { n: freeList.length, gifts: free.gift.length, weeks: free.week.length, good: lim('FREE_GOOD') }, notes: meta.notes || [],
   };

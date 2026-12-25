@@ -361,6 +361,13 @@ s { text-decoration-thickness: 1px; }
 .words li:not(.muted) { display: inline-flex; align-items: center; padding-left: 12px; border: 1px solid var(--line); border-radius: 999px; }
 .prose .mark-open { flex: 1; min-width: 0; display: grid; gap: 1px; padding: 8px 0; text-align: left; font-size: 14px; }
 .mark-open b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-recent.makers > li { flex-wrap: wrap; }
+.makers > li > ul { flex: 1 0 100%; list-style: none; margin: 0; padding: 0 0 10px 12px; max-height: 260px; overflow-y: auto; }
+.makers > li > ul[hidden] { display: none; }
+.makers > li > ul li { border: 0; }
+.makers > li > ul button { width: 100%; padding: 6px 0; text-align: left; font-size: 13px; color: var(--muted); }
+.maker-hits .toggle { flex: none; margin: 5px 0; }
+.maker-hits span.muted { flex: none; }
 .set-cap { margin: 12px 0 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
 .dev-form { display: grid; gap: 10px; }
 .dev-form .ptag-ok { justify-self: start; }

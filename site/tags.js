@@ -7,6 +7,7 @@
 // 另外有兩筆管理者的設定，所有人都讀得到，只有管理者能改（任天堂版存在 config/site、config/games，兩邊互不影響）：
 //   config/pcsite  = { off: 關掉的標籤, notice: 公告, block: 擋字清單, cats: 分類標籤, start: 第一次來訪的預設畫面 }
 //   config/pcgames = { g: { 遊戲代碼: { n: 名稱, a: 成人向 1／不是 0, h: 隱藏, r: 推薦短評, c: 分類標籤 } } }
+//                    g 裡面的 mk_{廠商代號} 是廠商黑名單，只記代號、不記名稱
 // 管理員名單兩個網站共用：admins/{裝置代碼} = { note: 名稱, by: 由哪一台加的, at: 時間 }
 (() => {
   'use strict';
