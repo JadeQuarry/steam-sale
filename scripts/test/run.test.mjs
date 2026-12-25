@@ -81,6 +81,22 @@ test('網頁端的還原規則跟存檔端一致', async () => {
   assert.deepEqual([[95, 500], [95, 499], [80, 50], [80, 49], [70, 10], [69, 10], [39, 10], [19, 500], [19, 50], [19, 10], [99, 9]].map(([q, n]) => W.rating(q, n).text), ['壓倒性好評', '極度好評', '極度好評', '好評', '大多好評', '褒貶不一', '大多負評', '壓倒性負評', '極度負評', '負評', '評論不足 10 則']);
 });
 
+test('玩家標籤的代碼：不會跟任天堂版（SSShop）的撞在一起，也能換回 Steam 編號', async () => {
+  const src = await fs.readFile(new URL('../../site/app.js', import.meta.url), 'utf8');
+  const { tagCode, codeToId } = new Function(`${src.match(/^ {2}const tagCode = .*$/m)[0]}\n${src.match(/^ {2}const codeToId = .*$/m)[0]}\nreturn { tagCode, codeToId };`)();
+  // 任天堂版歐洲區的代碼是 e＋編號（36 進位），目前最大的編號是 144790；算到 100 萬都還不會用到
+  const nintendo = (n) => 'e' + n.toString(36);
+  const theirs = new Set(Array.from({ length: 1e6 }, (_, n) => nintendo(n)));
+  for (const id of [10, 20, 30, 40, 220, 440, 570, 730, 1290, 46650, 1086940, 3240220, 99999990]) {
+    const code = tagCode(id);
+    assert.ok(!theirs.has(code), `${id} 的代碼 ${code} 跟任天堂版的撞在一起`);
+    assert.match(code, /^[eujh][0-9a-z]{1,8}$/, '要符合資料庫的安全規則');
+    assert.equal(codeToId(code), id);
+  }
+  // 任天堂版剛好是 est 開頭的代碼（例如 37342 號的 esta），不能當成 Steam 遊戲列進管理員的清單
+  for (let n = 0; n < 1e6; n++) if (codeToId(nintendo(n))) assert.fail(`任天堂版的 ${nintendo(n)} 被當成 Steam 遊戲`);
+});
+
 test('價格：放大 100 倍的整數、多個折扣取最早到期、買不到回傳 null', () => {
   const it = { best_purchase_option: { final_price_in_cents: '116300', original_price_in_cents: '179000', discount_pct: 35, formatted_final_price: 'NT$ 1,163.00', active_discounts: [{ discount_end_date: 200 }, { discount_end_date: 100 }] } };
   assert.deepEqual(parsePrice(it), { p: 116300, o: 179000, c: 35, e: 100, text: 'NT$ 1,163.00' });

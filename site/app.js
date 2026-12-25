@@ -179,9 +179,10 @@
     ['low', '史低', '關掉後，只拿掉「史低」標籤和篩選按鈕，遊戲照樣顯示。'],
     ['tags', '玩家標籤', '關掉後，「評論」分頁不顯示玩家留的標籤，也不能新增。已經留下的不會刪除。'],
   ];
-  // 資料庫裡的遊戲代碼。跟任天堂版共用同一個資料庫，所以前面加「est」區隔（任天堂版的代碼不會有這種開頭）
-  const tagCode = (id) => 'est' + id.toString(36);
-  const codeToId = (code) => (/^est[0-9a-z]+$/.test(code) ? parseInt(code.slice(3), 36) : 0);
+  // 資料庫裡的遊戲代碼。跟任天堂版共用同一個資料庫，所以用「est」加至少兩碼來區隔：
+  // 任天堂版歐洲區的代碼是 e＋編號，est 後面只有一碼的（例如 esta）它會用到；兩碼以上的要編號超過 134 萬才會出現
+  const tagCode = (id) => 'est' + id.toString(36).padStart(2, '0');
+  const codeToId = (code) => (/^est[0-9a-z]{2,}$/.test(code) ? parseInt(code.slice(3), 36) : 0);
   const strs = (x, max) => (Array.isArray(x) ? x : []).filter((t) => typeof t === 'string' && t).slice(0, max);
   // 把讀到的設定整理成固定的樣子，缺的補空的、不合格的丟掉
   const tidySite = (x) => {
