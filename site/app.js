@@ -802,7 +802,8 @@
   const note = (title, text, href, label) => h('div', { class: 'gnote' }, h('p', null, h('b', null, title), text), href ? extLink(href, 'btn-link', label) : null);
   const noInfo = (g, what) => note(g.info === false ? '讀不到這款遊戲的詳細資料' : `這款遊戲還沒有${what}資料`, g.info === false ? '請檢查網路後再試一次。' : '新上架的遊戲要等下一次更新才會補上。', steamUrl(g.id), '到 Steam 商店看 ↗');
 
-  // ── 價格：台灣的最低紀錄，以及各地區由便宜排到貴 ──
+  // ── 價格：台灣的最低紀錄，以及各地區由便宜排到貴（可以選要列哪些國家，pick.js）──
+  let PICK = null;
   // 免費遊戲沒有價格好比，改成說明要不要另外花錢、有多少人在玩
   function freePanel(g) {
     const t = Date.parse(S.meta.updated);
@@ -816,27 +817,28 @@
     const m = S.meta;
     const w = g.entry.w;
     const here = g.rows.find((x) => x.c.cc === m.home);
-    const cheapest = g.rows.find((x) => x.now > 0);
     const past = [
       here && w ? h('p', null, '追蹤以來最低：', h('b', null, w[0] > 0 ? `NT$${nt(w[0])}` : '免費'), here.now <= w[0] ? '，就是現在這個價格' : `（${ymd(w[1])}）`) : null,
       h('p', { class: 'muted' }, `這裡從 ${m.since.replace(/-/g, '/')} 開始記錄，更早的歷史低價可以看：`),
       h('p', { class: 'links' }, extLink(`https://steamdb.info/app/${g.id}/`, 'more-link', 'SteamDB ↗'), extLink(`https://isthereanydeal.com/steam/app/${g.id}/`, 'more-link', 'IsThereAnyDeal ↗')),
     ];
-    const list = h('ol', { class: 'rows' }, g.rows.map((x, i) =>
-      h('li', { class: 'row' + (x === cheapest ? ' best' : '') + (x.c.cc === m.home ? ' here' : '') },
+    const draw = (rows) => h('ol', { class: 'rows' }, rows.map((x, i) =>
+      h('li', { class: 'row' + (x === rows.find((r) => r.now > 0) ? ' best' : '') + (x.c.cc === m.home ? ' here' : '') },
         h('span', { class: 'rank', text: String(i + 1) }),
         h('span', { class: 'where' }, h('span', { class: 'cc', text: x.c.tag || x.c.cc }), x.c.name),
         bigPrice(x.twd, x.c.cur === 'TWD'),
         h('span', { class: 'detail' },
           x.sale ? [h('span', null, money(x.now, x.c.cur), ' ', h('s', null, money(x.reg, x.c.cur))), h('span', { class: 'pct', text: `−${x.pct}%` }), x.end ? h('span', null, `至 ${md(x.end * 1000)}`) : null] : h('span', null, money(x.reg, x.c.cur), '（原價）')))));
+    const [pickBtn, pickPanel, list] = PICK.view(g.rows, draw);
     return [
       h('section', { class: 'lowbox' }, past),
       h('section', { class: 'gsec' },
-        h('h3', null, '各地區的 Steam 價格（僅供參考）'),
+        h('div', { class: 'pickhead' }, h('h3', null, '各地區的 Steam 價格（僅供參考）'), pickBtn),
+        pickPanel,
         h('p', { class: 'warnbox' }, 'Steam 不能跨區購買：條款禁止用 VPN 等方式假裝在別的國家，換地區要用當地的付款方式，而且三個月只能換一次。'),
         list),
       h('div', { class: 'gfoot' },
-        h('p', null, `列出 ${g.rows.length} 個地區。台幣金額依 ${m.ratesDate || ''} 匯率換算，未含海外手續費。`),
+        h('p', null, `共 ${g.rows.length} 個地區有販售。台幣金額依 ${m.ratesDate || ''} 匯率換算，未含海外手續費。`),
         m.countries.some((c) => c.stale) ? h('p', null, `${m.countries.filter((c) => c.stale).map((c) => c.name).join('、')}這次沒更新到，顯示的是上一次的價格。`) : null),
     ];
   }
@@ -1593,6 +1595,7 @@
           m.free ? h('li', null, `「免費」：先列出「一直免費」的熱門遊戲。「推薦」是玩的人多、好評又有 ${m.free.good}% 以上的，也可以改看最多人玩、評價最好、最新上市。`) : null,
           m.free ? h('li', null, '「免費」最上面可以換成「限時免費」：平常要錢、暫時免費的遊戲。有的領了就是你的，「免費週末」只能玩到截止。有這種遊戲時，底下的「免費」會出現紅點。') : null,
           h('li', null, '點任何一款遊戲：「價格」是台灣現價、最低紀錄與各地區對照；「語言」分介面、語音、字幕；「評論」是 Steam 好評率' + (siteOn('tags') ? '、玩家標籤' : '') + '與外部評價；「資訊」是廠商、標籤、Steam Deck 等；「畫面」是預告片與截圖。'),
+          h('li', null, '遊戲頁的價格清單上方有「選擇國家」，可以只列出你想看的國家。選好的只存在這台裝置。'),
           h('li', null, '「搜尋比價」：沒在特價的遊戲也查得到。'),
           h('li', null, '星號：收藏想買的遊戲，之後在「收藏」看有沒有特價。只存在這台裝置的瀏覽器裡' + (PUSH ? '，開啟通知的話例外' : '') + '。'),
           h('li', null, '圓圈加斜線：不喜歡這款遊戲，之後在特價、搜尋、收藏都不再出現；到「收藏」頁最下面可以恢復。同樣只存在這台裝置。'),
@@ -1602,7 +1605,7 @@
         h('ul', null,
           h('li', null, '在「收藏」頁最上面按「開啟通知」。收藏的遊戲在台灣區開始特價時，會跳出遊戲名稱、折扣、價格和截止時間，點了就打開那款遊戲。'),
           h('li', null, 'iPhone、iPad 要先把這個網頁加入主畫面，再從那個圖示打開來按。每台裝置要各自開啟。'),
-          h('li', null, '每天早上、下午、傍晚各檢查一次，每款遊戲每一波特價只通知一次。同時超過三款就合成一則。晚上 10 點到早上 8 點半不發，等早上再一起通知。'),
+          h('li', null, '每天早上 9 點左右檢查一次，每款遊戲每一波特價只通知一次。同時超過三款就合成一則。'),
           h('li', null, '開啟後，這台裝置的收藏清單和通知位址會加密存到資料庫，只有發通知的程式解得開。按「關閉」就會刪掉。'))),
       h('section', null, h('h2', null, '標籤的意思'),
         h('ul', null,
@@ -1616,7 +1619,7 @@
         h('p', null, 'Steam 依你所在的國家定價。條款禁止用 VPN 等方式假裝在別的國家，違反可能被停用帳號；真的搬家才能換地區，要用當地發行的付款方式結帳，而且三個月只能換一次。所以各地區價格只當參考。')),
       playerTags() && !playerTags().demo && siteOn('tags') ? tagAbout() : null,
       h('section', null, h('h2', null, '資料狀態'),
-        h('p', { class: 'muted' }, `更新時間 ${new Date(m.updated).toLocaleString('zh-TW', { hour12: false })}，每天凌晨與下午各更新一次。匯率日期 ${m.ratesDate || '—'}，收錄 ${int(m.games)} 款遊戲。`),
+        h('p', { class: 'muted' }, `更新時間 ${new Date(m.updated).toLocaleString('zh-TW', { hour12: false })}，每天凌晨更新一次。匯率日期 ${m.ratesDate || '—'}，收錄 ${int(m.games)} 款遊戲。`),
         h('table', { class: 'status' },
           h('thead', null, h('tr', null, ['地區', '熱門特價', '全部特價', '幣別'].map((t) => h('th', null, t)))),
           h('tbody', null, m.countries.map((c) => h('tr', null, h('td', null, `${c.name} ${c.tag || c.cc}`), h('td', { class: c.ok ? null : 'bad' }, c.ok ? int(c.n) : '還沒有資料'), h('td', null, c.ok ? int(c.all) : ''), h('td', null, c.stale ? `${c.cur}（上次的）` : c.cur))))),
@@ -1627,7 +1630,7 @@
           h('li', null, '價格是遊戲本身單買的價格。有時買組合包更便宜，可以到 Steam 商店頁往下找。'),
           h('li', null, '只收錄遊戲本體，沒有追加內容和軟體。' + (m.free ? `免費遊戲只收最熱門的 ${m.free.n} 款。` : '')),
           m.free ? h('li', null, '免費遊戲的在線人數是更新當下查的，不是即時的。') : null,
-          h('li', null, '特價開始與結束的當下，這裡可能會晚幾個小時更新。')))));
+          h('li', null, '一天只更新一次，白天才開始的特價，要到隔天早上才看得到。')))));
   }
 
   // ───────── 分頁切換與啟動 ─────────
@@ -1690,6 +1693,7 @@
     showUpdated();
     showAdminTab();
     showNotice();
+    PICK = SSPick.create({ store, h, countries: S.meta.countries });
     const T = playerTags();
     if (T && T.putPush && SSSHOP_CONFIG.push) PUSH = SSPush.create({ site: 'pc', name: 'SSShop PC', keys: SSSHOP_CONFIG.push, store, db: T, h, favs: () => [...S.favs].filter((id) => !nopeIds.has(id)) });
     // 全站設定：第一次來的人先等一下設定（最多 2 秒，同時先讀清單）再顯示；來過的人先照上次的顯示，讀到新設定有變再重畫

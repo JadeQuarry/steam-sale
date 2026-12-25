@@ -7,6 +7,7 @@ MODE="${MODE:-update}"
 REMOTE_URL="${REMOTE_URL:-https://x-access-token:${GITHUB_TOKEN:-}@github.com/${GITHUB_REPOSITORY:-}.git}"
 FETCH_CMD="${FETCH_CMD:-npm run -s update}"
 PROBE_CMD="${PROBE_CMD:-node scripts/probe.mjs}"
+DAY_START="${DAY_START:-02:00}" # 新的一天從台灣時間幾點算起（Steam 的特價凌晨 2 點換檔）
 BOT_NAME='github-actions[bot]'
 BOT_MAIL='41898282+github-actions[bot]@users.noreply.github.com'
 
@@ -40,7 +41,8 @@ finish() {
     wait "$TICK" 2>/dev/null
   fi
   say "結束：exit $code　$(date -u +%FT%TZ)"
-  push_orphan "$WORK/log" log "log $(date -u +%FT%TZ)" || echo "::warning::這次的紀錄沒有存成功"
+  # 跳過的那幾次不存紀錄，才不會蓋掉今天真正更新的那一份
+  [ -n "${SKIP:-}" ] || push_orphan "$WORK/log" log "log $(date -u +%FT%TZ)" || echo "::warning::這次的紀錄沒有存成功"
   exit "$code"
 }
 trap finish EXIT
@@ -84,6 +86,20 @@ else
   say "還沒有存過狀態，這是第一次。"
 fi
 
+# 一天只更新一次。GitHub 的排程常常晚到幾個小時，偶爾還會漏掉，所以同一個早上排了好幾個時間：
+# 今天已經完整更新過的話，後面幾次就直接結束，不重抓、也不重新發布。
+now="$(date +%s)"
+if [ "${GITHUB_EVENT_NAME:-}" = schedule ]; then
+  last="$(cat state/last-full.txt 2>/dev/null)"
+  today="$(date -d "$(TZ=Asia/Taipei date +%F) $DAY_START +0800" +%s)"
+  if [ "$today" -gt "$now" ]; then today=$((today - 86400)); fi
+  if [[ "$last" =~ ^[0-9]+$ ]] && [ "$last" -ge "$today" ]; then
+    SKIP=1
+    echo "今天 $(TZ=Asia/Taipei date -d "@$last" +%H:%M) 已經完整更新過，這次跳過。"
+    exit 0
+  fi
+fi
+
 say ""
 say "── 自我檢查 ──"
 npm test 2>&1 | tail -n 9 | tee -a "$LOG"
@@ -102,6 +118,9 @@ say "── 抓各地區價格並產生資料 ──"
 $FETCH_CMD 2>&1 | tee -a "$LOG"
 if [ "${PIPESTATUS[0]}" -ne 0 ]; then exit 1; fi
 say "網頁資料：$(find site/data -type f | wc -l) 個檔，共 $(du -sh site/data | cut -f1)"
+
+# 有用進階參數的是臨時的小更新，不算今天的完整更新
+if [ -z "${ARGS:-}" ]; then echo "$now" > state/last-full.txt; fi
 
 say ""
 say "── 存回狀態 ──"

@@ -23,8 +23,8 @@ function until(end) {
 }
 
 // ───────── 兩個網站的資料 ─────────
-// look(收藏的編號) 回傳 { key, name, link, deals: 正在特價的地區, low: 目前最便宜的地區 }；沒有資料或被隱藏就回傳 null
-// deals 的 m 是用來做記號的名字：同一個地區的同一個商品永遠一樣
+// look(收藏的編號) 回傳 { key, name, link, rows: 各地區的價格，由便宜排到貴 }；沒有資料或被隱藏就回傳 null
+// rows 的 m 是用來做記號的名字（同一個地區的同一個商品永遠一樣），cc 是地區代碼，sale＝正在特價
 const saleText = (pct) => (pct >= 100 ? '限時免費' : `−${pct}%`);
 const isAdult = (m, guess) => m.a === 1 || (m.a !== 0 && guess);
 
@@ -43,8 +43,8 @@ const PC = {
       if (!e || m.h || bans.has(id) || (site.off.includes('adult') && isAdult(m, !!(e.f & 64)))) return null;
       const p = e.p[k];
       const end = p && p.length > 1 ? s.E[p[3]] || 0 : 0;
-      const deals = p && p.length > 1 && live(end) ? [{ m: String(id), pct: p[2], now: p[0] / div, reg: p[1] / div, twd: p[0] / div, end }] : [];
-      return { key: id, name: e.n, link: `#g/${id}`, deals };
+      const rows = p && p.length > 1 && live(end) ? [{ m: String(id), cc: meta.home, sale: true, pct: p[2], now: p[0] / div, reg: p[1] / div, twd: p[0] / div, end }] : [];
+      return { key: id, name: e.n, link: `#g/${id}`, rows };
     };
   },
   say: (d) => (d.pct >= 100 || !d.now ? `現在領取就是你的（原價 ${money(d.reg)}）` : `${money(d.now)}（原價 ${money(d.reg)}）`) + until(d.end),
@@ -54,7 +54,7 @@ const PC = {
 const ADULT_RE = /hentai|\bsexy?\b|waifu|bikini(?! bottom)|lewd|\bpant(y|ies)\b|uncensored|ecchi|oppai|erotic|naughty|seduc|strip (poker|tease)|\bboobs?\b|busty|\bnud(e|ity)\b|\bnaked\b|\bpin-?up|\bnsfw\b|kinky|\blust(ful)?\b|succub|\bharem\b|adults? only|\b18\+|\br-?18\b|(pretty|hot) girls|dirty little|成人|情色|色情|巨乳|爆乳|性感|脫衣|脱衣|裸體|裸体|全裸|工口|魅魔|エッチ|えっち|おっぱい|セクシー|お色気|サキュバス|アダルト|18禁/i;
 
 const SW = {
-  id: 'sw', name: 'SSShop', url: `${HOME}/eshop-sale/`, docs: ['site', 'games'],
+  id: 'sw', name: 'SSShop', url: `${HOME}/eshop-sale/`, docs: ['site', 'games'], areas: true,
   okFav: (x) => typeof x === 'string' && /^[0-9a-z]{2,16}$/.test(x),
   shard: (key, n) => [...key].reduce((x, ch) => (x * 31 + ch.charCodeAt(0)) >>> 0, 0) % n,
   // 配對有變動時，舊代碼會指到新的那一筆，那一筆可能在另一個檔案
@@ -78,10 +78,10 @@ const SW = {
         const [off, reg, cut, end] = p;
         const sale = cut > 0 && live(end);
         const eff = sale ? cut : reg;
-        if (eff > 0) rows.push({ m: `${c.cc}:${off}`, c, sale, pct: sale ? Math.round((1 - cut / reg) * 100) : 0, twd: eff * rate, was: reg * rate, end: sale ? end : 0 });
+        if (eff > 0) rows.push({ m: `${c.cc}:${off}`, cc: c.cc, c, sale, pct: sale ? Math.round((1 - cut / reg) * 100) : 0, twd: eff * rate, was: reg * rate, end: sale ? end : 0 });
       }
       rows.sort((a, b) => a.twd - b.twd);
-      return { key, name: e.n.find(Boolean) || '', link: `#g/${encodeURIComponent(key)}`, deals: rows.filter((x) => x.sale), low: rows[0] };
+      return { key, name: e.n.find(Boolean) || '', link: `#g/${encodeURIComponent(key)}`, rows };
     };
   },
   say(d, fresh, low) {
@@ -125,13 +125,19 @@ export async function readList({ apiKey, projectId, db = 'https://firestore.goog
   return out;
 }
 
+// 選好的國家（SSShop 的「選擇國家」）；沒選就是 null，全部都看
+function areaOf(c) {
+  const list = (Array.isArray(c) ? c : []).filter((x) => typeof x === 'string' && /^[A-Z]{2}$/.test(x));
+  return list.length ? new Set(list) : null;
+}
+
 // 解開並檢查；內容是別人的瀏覽器寫的，不合格式的都不理
 function unpack(keys, { id, d, at }) {
   try {
     const site = SITES.find((x) => id.startsWith(x.id + '_'));
-    const { s, f, k, u } = open(keys, id, d);
+    const { s, f, k, u, c } = open(keys, id, d);
     if (!site || !okHost(s.endpoint) || typeof u !== 'string' || !u || !Array.isArray(f)) return null;
-    return { site, at, u, sub: { endpoint: s.endpoint, p256dh: String(s.p256dh), auth: String(s.auth) }, favs: [...new Set(f.filter(site.okFav))].slice(0, MAX_FAVS), known: k && typeof k === 'object' ? k : {} };
+    return { site, at, u, sub: { endpoint: s.endpoint, p256dh: String(s.p256dh), auth: String(s.auth) }, favs: [...new Set(f.filter(site.okFav))].slice(0, MAX_FAVS), known: k && typeof k === 'object' ? k : {}, area: areaOf(c) };
   } catch {
     return null;
   }
@@ -219,7 +225,12 @@ export async function run({ keys, cfg, state = {}, now = new Date(), force = fal
   async function check(r, { site, old, cur, found, n, notes }) {
     const push = async (title, body, link, end) => {
       const ttl = Math.max(3600, Math.min(3 * DAY, end ? Math.floor(end - now / 1000) : 3 * DAY)); // 手機沒開機時最多幫忙留三天，特價結束就不用送了
-      const res = await send(keys, r.sub, { web_push: 8030, notification: { title, body, lang: 'zh-Hant', navigate: site.url + link } }, { fetch: f, contact: PC.url, ttl, note: (x) => notes.set(x, (notes.get(x) || 0) + 1) });
+      let res;
+      for (let i = 0; i < 3; i++) { // 一天只檢查一次，所以送不出去要當場再試；三次都不行才留到下次
+        if (i) await new Promise((done) => setTimeout(done, wait * 2 * i));
+        res = await send(keys, r.sub, { web_push: 8030, notification: { title, body, lang: 'zh-Hant', navigate: site.url + link } }, { fetch: f, contact: PC.url, ttl, note: (x) => notes.set(x, (notes.get(x) || 0) + 1) });
+        if (res !== 'retry') break;
+      }
       n[res]++;
       if (res === 'gone') next.dead[deadMark(r)] = 1;
       return res === 'ok';
@@ -227,10 +238,14 @@ export async function run({ keys, cfg, state = {}, now = new Date(), force = fal
     const mark = (d) => markOf(keys, 'seen', r.u, d.m);
     const keep = (deals) => { for (const d of deals) cur.seen[mark(d)] = 1; };
 
+    const near = (d) => !site.areas || !r.area || r.area.has(d.cc); // 有選國家的話，只看選好的
     const games = new Map();
     for (const id of r.favs) {
       const x = found.get(id);
-      if (x && !games.has(x.key)) games.set(x.key, { ...x, known: Number(r.known[id]) > old.at }); // 上次檢查之後才加收藏、當時就在特價的：使用者自己看到了
+      if (!x || games.has(x.key)) continue;
+      const sales = x.rows.filter((d) => d.sale);
+      keep(sales.filter((d) => !near(d))); // 沒選的國家只做記號、不通知，之後改選才不會把早就開始的一次跳出來
+      games.set(x.key, { ...x, deals: sales.filter(near), low: x.rows.find(near), known: Number(r.known[id]) > old.at }); // known＝上次檢查之後才加收藏、當時就在特價的：使用者自己看到了
     }
 
     const sub = markOf(keys, 'sub', r.u);

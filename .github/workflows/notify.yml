@@ -2,15 +2,20 @@ name: 收藏特價通知
 
 # SSShop 和 SSShop PC 的收藏特價通知都從這裡發。實際的工作寫在 scripts/ci/notify.sh。
 on:
-  # SSShop PC 每次更新完就檢查一次（半夜更新完的那次會自己跳過，等早上）
+  # SSShop PC 白天才更新完的話（排程晚到，或剛上傳新程式），更新完就檢查。半夜更新完的會自己跳過，等早上
   workflow_run:
     workflows: [更新特價資料]
     types: [completed]
     branches: [main]
   schedule:
-    # GitHub 用的是 UTC 時間，等於台灣時間 08:53（把半夜開始的特價一起報）與 18:41（SSShop 傍晚更新完之後）
+    # 每天早上檢查一次：台灣時間 08:53，兩個網站都更新完了（GitHub 用的是 UTC 時間）
     - cron: '53 0 * * *'
-    - cron: '41 10 * * *'
+    # 備用的 10:37、13:19、16:43、19:29：GitHub 的排程常常晚到、偶爾會漏掉，網站當天也可能更新得比較晚。
+    # 每一波特價只通知一次，已經通知過的不會再發，所以多檢查幾次也不會重複
+    - cron: '37 2 * * *'
+    - cron: '19 5 * * *'
+    - cron: '43 8 * * *'
+    - cron: '29 11 * * *'
   workflow_dispatch:
     inputs:
       mode:

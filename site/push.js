@@ -33,8 +33,8 @@
   }
 
   // site＝pc 或 sw；name＝主畫面圖示的名字；keys＝config.js 的公開鑰匙；db＝tags.js 的資料庫連線
-  // favs()＝目前的收藏編號；h＝網頁畫東西用的
-  function create({ site, name, keys, store, db, favs, h }) {
+  // favs()＝目前的收藏編號；area()＝選好的國家，沒選就是 null；h＝網頁畫東西用的
+  function create({ site, name, keys, store, db, favs, area = () => null, h }) {
     const nav = window.navigator;
     const can = 'serviceWorker' in nav && 'PushManager' in window && 'Notification' in window && !!(window.crypto && window.crypto.subtle);
     const apple = /iP(hone|ad|od)/.test(nav.userAgent) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
@@ -62,6 +62,7 @@
     }
     const ask = (r) => r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: un(keys.sign) });
     const list = () => favs().slice(-MAX_FAVS);
+    const sign = (endpoint) => sum(endpoint, ...(area() || []), '|', ...list());
     // 加收藏的當下就已經在特價的，記下時間：使用者自己看得到，不用再通知一次。放三天就夠了，那之前一定檢查過
     const known = () => Object.fromEntries(Object.entries(store.get('pushKnown', null) || {}).filter(([, t]) => t > Date.now() / 1000 - 3 * 86400));
 
@@ -70,8 +71,9 @@
       const { endpoint, keys: k } = sub.toJSON();
       const f = list();
       const old = known();
-      await db.putPush(id, await seal(keys.box, id, { s: { endpoint, p256dh: k.p256dh, auth: k.auth }, f, k: Object.fromEntries(f.filter((x) => old[x]).map((x) => [x, old[x]])), u }));
-      store.set('push', { id, u, sum: sum(endpoint, ...f) });
+      const c = area();
+      await db.putPush(id, await seal(keys.box, id, { s: { endpoint, p256dh: k.p256dh, auth: k.auth }, f, k: Object.fromEntries(f.filter((x) => old[x]).map((x) => [x, old[x]])), u, ...(c ? { c } : {}) }));
+      store.set('push', { id, u, sum: sign(endpoint) });
       store.set('pushDrop', null);
     }
     // 把關掉的登記從資料庫刪掉；當時連不上的話，下次打開網站再刪
@@ -106,7 +108,7 @@
       if (state() !== 'on') return;
       const r = await prepare();
       const sub = (await r.pushManager.getSubscription()) || (await ask(r));
-      if (was.sum !== sum(sub.endpoint, ...list())) await save(sub, was.u);
+      if (was.sum !== sign(sub.endpoint)) await save(sub, was.u);
     }).catch(() => {}); // 沒更新到也沒關係，下次打開網站會再試
     // 收藏有變動：等幾秒沒有再改，才更新一次
     function sync() {
@@ -127,9 +129,9 @@
 
     // 「收藏」頁上面的開關
     const device = /iP(hone|od)/.test(nav.userAgent) ? '這支 iPhone' : apple ? '這台 iPad' : '這台裝置';
+    const TIME = '每天早上 9 點左右檢查一次。';
     const TEXT = {
-      off: ['特價通知', `收藏的遊戲開始特價時，通知${device}。晚上 10 點到早上 8 點半不會吵你。`],
-      on: ['特價通知已開啟', '收藏的遊戲開始特價時會通知你。每天早上、下午、傍晚各檢查一次。'],
+      off: ['特價通知', `收藏的遊戲開始特價時，通知${device}。${TIME}`],
       home: ['特價通知', `${device} 要從主畫面的圖示打開這個網站，才能開啟通知。還沒有圖示的話，用 Safari 按「分享」，再選「加入主畫面」。`],
       old: ['特價通知', '系統要更新到 iOS 16.4 以上，才收得到通知。'],
       blocked: ['特價通知', apple ? `${device} 沒有允許通知。到「設定」→「通知」→「${name}」，打開「允許通知」，再回到這裡。` : '這個瀏覽器封鎖了通知。要收的話，按網址列左邊的圖示，把「通知」改成「允許」，再重新整理。'],
@@ -141,7 +143,8 @@
       const now = state();
       box.hidden = now === 'no';
       if (box.hidden) return box;
-      const [title, text] = TEXT[now];
+      const c = area();
+      const [title, text] = now === 'on' ? ['特價通知已開啟', `收藏的遊戲${c ? `在你選的 ${c.length} 個國家` : ''}開始特價時會通知你。${TIME}`] : TEXT[now];
       const button = now === 'on' ? h('button', { type: 'button', class: 'toggle', disabled: !!busy, onclick: () => press(off, '關閉中…') }, busy || '關閉')
         : now === 'off' ? h('button', { type: 'button', class: 'btn-push', disabled: !!busy, onclick: () => press(on, '開啟中…') }, busy || '開啟通知') : null;
       box.replaceChildren(h('p', { role: 'status' }, h('b', null, title), note[now] || text), button || '');
@@ -159,7 +162,7 @@
       draw();
       try {
         await work;
-        note = { on: '下次檢查時會先傳一則通知，讓你確認收得到。之後收藏的遊戲開始特價就會通知。每天早上、下午、傍晚各檢查一次。', off: '已關閉，登記的資料也刪掉了。' };
+        note = { on: `下次檢查時會先傳一則通知，讓你確認收得到。${TIME}`, off: '已關閉，登記的資料也刪掉了。' };
       } catch (e) {
         note = job === off ? { off: '已關閉。現在連不上網路，下次打開網站時會把登記的資料刪掉。' }
           : { off: e.name === 'NotAllowedError' ? '沒有開啟。跳出詢問時要按「允許」，才收得到通知。' : e.kind === 'net' ? '沒有開啟：連不上網路，請再試一次。' : '沒有開啟，請稍後再試一次。' };

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 主程式：向 Steam 抓各地區的特價 → 換算匯率 → 累積最低價 → 產生網頁要讀的資料檔。
-// 用法：node scripts/fetch.mjs      （GitHub Actions 每天會自動執行兩次）
+// 用法：node scripts/fetch.mjs      （GitHub Actions 每天會自動執行一次）
 //
 // 三個資料夾：
 //   state/      一定要留住的紀錄（從哪天開始追蹤、台灣區的最低價），存在 repository 的 state 分支

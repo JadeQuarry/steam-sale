@@ -55,9 +55,9 @@ class World {
     this.state = {};
     this.fetch = this.fetch.bind(this);
   }
-  async add(id, phone, f, { k = {}, at = '2026-12-25T00:00:00Z', box = KEYS.boxPub, u = 'dev-' + id } = {}) {
+  async add(id, phone, f, { k = {}, at = '2026-12-25T00:00:00Z', box = KEYS.boxPub, u = 'dev-' + id, c } = {}) {
     this.phones.set(phone.endpoint, phone);
-    this.docs.set(id, { d: await seal(box, id, { s: phone.keys, f, k, u }), at });
+    this.docs.set(id, { d: await seal(box, id, { s: phone.keys, f, k, u, c }), at });
   }
   makers = {}; // 網站 → { 廠商代號: [遊戲代碼] }
   async fetch(url, o = {}) {
@@ -205,6 +205,36 @@ test('SSShop（Switch）：寫最便宜的地區；別區更便宜時再通知�
   assert.deepEqual(p.take(), []);
 });
 
+test('SSShop：只看選好的國家；之後改選別的國家，不會把早就開始的特價一次跳出來', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  const c = { TW: [1000], HK: [250], JP: [5000], US: [10] };
+  w.sw = { h1: { n: ['薩爾達'], c }, h2: { n: ['美國獨賣'], c: { US: [20, 10, END] } } };
+  const reg = (list) => w.add('sw_U1', p, ['h1', 'h2'], { c: list });
+  await reg(['TW', 'JP']);
+  await w.go();
+  assert.equal(p.take()[0].b, '收藏的 2 款現在都沒有特價，開始特價時會在這裡通知你。', '沒選的國家在特價不算');
+  c.US = [10, 5, END]; // 沒選美國
+  await w.go(later(1));
+  assert.deepEqual(p.take(), []);
+  c.TW = [1000, 900, END];
+  c.JP = [5000, 4000, END];
+  await w.go(later(2));
+  assert.deepEqual(p.take().map((x) => [x.t, x.b]), [['薩爾達　−20%', '日本約 NT$800（原價約 NT$1,000），1/5 02:00 截止。另外 1 區也開始特價']], '更便宜的美國也不會被提到');
+  await reg(['TW', 'JP', 'US']); // 後來加選美國，那時早就在特價了
+  await w.go(later(3));
+  assert.deepEqual(p.take(), []);
+  c.US = [10];
+  await w.go(later(4));
+  c.US = [10, 4, END]; // 下一波
+  await w.go(later(5));
+  assert.deepEqual(p.take().map((x) => x.t), ['薩爾達　−60%']);
+  await w.add('sw_U1', p, ['h1', 'h2'], { c: ['亂寫', 5] }); // 看不懂的當作沒選，全部都看
+  c.HK = [250, 25, END];
+  await w.go(later(6));
+  assert.deepEqual(p.take().map((x) => x.t), ['薩爾達　−90%']);
+});
+
 test('特價的地區不是最便宜的：還是通知，並寫出目前最便宜的是哪一區', async () => {
   const w = new World();
   const p = new Phone('a');
@@ -288,6 +318,19 @@ test('送不出去：下次再試；已經失效的不再送；別人的手機�
   p.status = 201;
   await w.go(later(4));
   assert.deepEqual(p.take(), [], '失效的位址記下來，不再送');
+});
+
+test('一時送不出去：當場再試，不用等到隔天', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  w.pc = { 10: { n: '甲', tw: [100] } };
+  await w.add('pc_U1', p, [10]);
+  const real = p.receive.bind(p);
+  let bad = 2;
+  p.receive = (body) => (bad-- > 0 ? 503 : real(body));
+  await w.go();
+  assert.deepEqual(p.take().map((x) => x.t), ['特價通知已開啟']);
+  assert.ok(w.lines.some((x) => x.includes('送出 1 則') && !x.includes('沒送成功')), w.lines.join('\n'));
 });
 
 test('網站資料讀不到：這次跳過，恢復後不會把舊的特價重報', async () => {
