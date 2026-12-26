@@ -1,0 +1,21 @@
+name: 臨時調查
+# 只在 scan-free 分支：讀 Steam 公開的公告，看判斷規則準不準。不改網站、不存任何東西
+on:
+  push:
+    branches: [scan-free]
+permissions:
+  contents: read
+concurrency:
+  group: scan
+  cancel-in-progress: true
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: node scripts/scan.mjs
