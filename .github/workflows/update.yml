@@ -1,20 +1,14 @@
 name: 更新特價資料
 
-# 這個檔只管「什麼時候跑」和「發布網站」，實際的工作都寫在 scripts/ci/run.sh。
+# 這個檔只管「怎麼跑」和「發布網站」，實際的工作都寫在 scripts/ci/run.sh。
+# 一天更新三次，什麼時候跑由「定時檢查」（clock.yml）決定。
 on:
-  schedule:
-    # 一天只更新一次：Steam 的特價在臺灣時間凌晨 2 點（夏令時間為 1 點）換檔，所以排在 02:23（GitHub 用的是 UTC 時間）。
-    - cron: '23 18 * * *'
-    # GitHub 的排程常常晚到，偶爾會漏掉。下面是備用的 03:41、05:17、07:37，今天已經更新過就會自己跳過（scripts/ci/run.sh）。
-    - cron: '41 19 * * *'
-    - cron: '17 21 * * *'
-    - cron: '37 23 * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'update＝更新資料並發布網站；probe＝只檢查各資料來源連不連得上；rules＝測試資料庫的安全規則'
+        description: 'update＝更新資料並發布網站；light＝只更新限時免費；auto＝定時檢查叫的例行更新；probe＝只檢查各資料來源連不連得上；rules＝測試資料庫的安全規則'
         type: choice
-        options: [update, probe, rules]
+        options: [update, light, auto, probe, rules]
         default: update
       args:
         description: '進階參數（平常留空）'
@@ -62,7 +56,7 @@ jobs:
           MODE: ${{ inputs.mode || 'update' }}
           ARGS: ${{ inputs.args }}
 
-      - if: steps.run.outputs.deploy == '1'
+      - if: steps.run.outputs.cache == '1'
         uses: actions/cache/save@v6
         with:
           path: cache

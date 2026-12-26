@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # 由 .github/workflows/update.yml 呼叫，每次更新實際要做的事都在這裡。
-# 環境變數：MODE（update、probe 或 rules）、ARGS（臨時調整上限，例如 FETCH_MINUTES=30）、GITHUB_TOKEN。
+# 環境變數：MODE（update、auto、light、probe 或 rules，說明在 update.yml）、ARGS（臨時調整上限，例如 FETCH_MINUTES=30）、GITHUB_TOKEN。
 set -uo pipefail
 
 MODE="${MODE:-update}"
 REMOTE_URL="${REMOTE_URL:-https://x-access-token:${GITHUB_TOKEN:-}@github.com/${GITHUB_REPOSITORY:-}.git}"
 FETCH_CMD="${FETCH_CMD:-npm run -s update}"
 PROBE_CMD="${PROBE_CMD:-node scripts/probe.mjs}"
-DAY_START="${DAY_START:-02:00}" # 新的一天從臺灣時間幾點算起（Steam 的特價凌晨 2 點換檔）
 BOT_NAME='github-actions[bot]'
 BOT_MAIL='41898282+github-actions[bot]@users.noreply.github.com'
 
 WORK="$(mktemp -d)"
 LOG="$WORK/log/last-run.txt"
 mkdir -p "$WORK/log" state cache
+# 只更新限時免費的紀錄另外放一個檔，完整更新的那一份才不會被蓋掉
+if [ "$MODE" = light ]; then LOG="$WORK/log/last-light.txt"; fi
+if git fetch -q --depth=1 origin log 2>/dev/null; then git archive FETCH_HEAD | tar -x -C "$WORK/log"; fi
+: > "$LOG"
 
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
 
@@ -41,8 +44,7 @@ finish() {
     wait "$TICK" 2>/dev/null
   fi
   say "結束：exit $code　$(date -u +%FT%TZ)"
-  # 跳過的那幾次不存紀錄，才不會蓋掉今天真正更新的那一份
-  [ -n "${SKIP:-}" ] || push_orphan "$WORK/log" log "log $(date -u +%FT%TZ)" || echo "::warning::這次的紀錄沒有存成功"
+  push_orphan "$WORK/log" log "log $(date -u +%FT%TZ)" || echo "::warning::這次的紀錄沒有存成功"
   exit "$code"
 }
 trap finish EXIT
@@ -65,8 +67,8 @@ if [ "$MODE" = rules ]; then
   exit "${PIPESTATUS[0]}"
 fi
 
-# 排程的例行更新不做來源檢查；手動執行或程式有更動時才做。
-if [ "$MODE" = probe ] || [ "${GITHUB_EVENT_NAME:-}" != schedule ]; then
+# 例行的更新（auto、light）不做來源檢查；手動執行或程式有更動時才做。
+if [ "$MODE" = probe ] || [ "$MODE" = update ]; then
   say ""
   say "── 檢查資料來源 ──"
   $PROBE_CMD 2>&1 | tee -a "$LOG"
@@ -74,6 +76,7 @@ fi
 if [ "$MODE" = probe ]; then exit 0; fi
 
 say ""
+now="$(date +%s)" # 這次更新從什麼時候開始，最後記到 last-full.txt，定時檢查（clock.sh）會看
 say "── 取回上次的狀態 ──"
 if git ls-remote --exit-code --heads origin state >/dev/null 2>&1; then
   if git fetch -q --depth=1 origin state && git archive FETCH_HEAD | tar -x -C state; then
@@ -84,20 +87,6 @@ if git ls-remote --exit-code --heads origin state >/dev/null 2>&1; then
   fi
 else
   say "還沒有存過狀態，這是第一次。"
-fi
-
-# 一天只更新一次。GitHub 的排程常常晚到幾個小時，偶爾還會漏掉，所以同一個早上排了好幾個時間：
-# 今天已經完整更新過的話，後面幾次就直接結束，不重抓、也不重新發布。
-now="$(date +%s)"
-if [ "${GITHUB_EVENT_NAME:-}" = schedule ]; then
-  last="$(cat state/last-full.txt 2>/dev/null)"
-  today="$(date -d "$(TZ=Asia/Taipei date +%F) $DAY_START +0800" +%s)"
-  if [ "$today" -gt "$now" ]; then today=$((today - 86400)); fi
-  if [[ "$last" =~ ^[0-9]+$ ]] && [ "$last" -ge "$today" ]; then
-    SKIP=1
-    echo "今天 $(TZ=Asia/Taipei date -d "@$last" +%H:%M) 已經完整更新過，這次跳過。"
-    exit 0
-  fi
 fi
 
 say ""
@@ -113,14 +102,23 @@ for kv in ${ARGS:-}; do
   fi
 done
 
+# 只更新限時免費：價格沿用快取裡的。快取不見了就改做完整更新
+if [ "$MODE" = light ]; then
+  if [ -s cache/base.json ] && [ -s cache/detail.txt ]; then export ONLY=gifts
+  else
+    say "沒有快取，這次改做完整更新。"
+    MODE=auto
+  fi
+fi
+
 say ""
 say "── 抓各地區價格並產生資料 ──"
 $FETCH_CMD 2>&1 | tee -a "$LOG"
 if [ "${PIPESTATUS[0]}" -ne 0 ]; then exit 1; fi
 say "網頁資料：$(find site/data -type f | wc -l) 個檔，共 $(du -sh site/data | cut -f1)"
 
-# 有用進階參數的是臨時的小更新，不算今天的完整更新
-if [ -z "${ARGS:-}" ]; then echo "$now" > state/last-full.txt; fi
+# 只更新限時免費的、有用進階參數的，都不算這個時段的完整更新
+if [ "$MODE" != light ] && [ -z "${ARGS:-}" ]; then echo "$now" > state/last-full.txt; fi
 
 say ""
 say "── 存回狀態 ──"
@@ -132,5 +130,8 @@ else
 fi
 
 # 告訴 workflow 可以發布網站了。
-if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "deploy=1" >> "$GITHUB_OUTPUT"; fi
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "deploy=1" >> "$GITHUB_OUTPUT"
+  if [ "$MODE" != light ]; then echo "cache=1" >> "$GITHUB_OUTPUT"; fi # 價格有重抓，快取才需要存
+fi
 say "資料已備妥，接著發布網站。"

@@ -43,6 +43,7 @@ export const URLS = {
   items: 'https://api.steampowered.com/IStoreBrowseService/GetItems/v1/', // 指定編號查遊戲
   players: 'https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/', // 一款遊戲現在幾個人在玩
   topPlayed: 'https://api.steampowered.com/ISteamChartsService/GetGamesByConcurrentPlayers/v1/', // 在線人數前一百名
+  news: 'https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/', // 一款遊戲的公告
   tags: 'https://store.steampowered.com/tagdata/populartags/tchinese', // 標籤的官方中文名稱
   rates: [
     'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/twd.json',
@@ -63,7 +64,7 @@ export const LIMITS = {
   PAGE_STEP: 990, // 每頁往後移幾款。刻意重疊 10 款：翻頁途中有遊戲上下架時才不會漏掉
   FETCH_MINUTES: 80, // 每次更新最多花幾分鐘抓資料，沒輪到的地區沿用上次的
   FULL_DAYS: 3, // 臺灣區每隔幾天把所有遊戲（含沒特價的）連同詳細資料整批更新一次
-  FULL_PER_RUN: 4, // 其他地區每次更新輪流選幾個，把沒特價的定價也更新一遍（第一次執行會全部抓齊）。一天更新一次，大約一星期輪完
+  FULL_PER_RUN: 2, // 其他地區每次更新輪流選幾個，把沒特價的定價也更新一遍（第一次執行會全部抓齊）。一天更新三次，四五天輪完
   RANK_PAGES: 10, // 熱銷排行抓幾頁（一頁 1000 款）
   ITEM_LOOKUPS: 4000, // 每次最多逐一查幾款（新遊戲的詳細資料、確認特價是否真的結束）
   HISTORY_MIN_DAYS: 14, // 追蹤滿幾天後才顯示「史低」標籤
@@ -73,6 +74,8 @@ export const LIMITS = {
   FREE_POOL: 350, // 免費遊戲的候選：熱銷排行與評論數各取前幾名，再逐一查在線人數
   FREE_KEEP: 300, // 「免費」分頁最多列幾款
   FREE_GOOD: 70, // 好評率幾 % 以上才算推薦
+  NEWS_REVIEWS: 10, // 評論數達到多少的免費遊戲，才讀公告看是不是快改成付費
+  NEWS_LOOKUPS: 6000, // 每次更新最多讀幾款的公告（約 15 分鐘；一天三次，一天左右讀完一輪）
   BULK_MIN: 15000, // 特價款數超過多少才算「大特賣進行中」
   MAKER_SHARDS: 128, // 廠商對照（哪家廠商有哪些遊戲）分成幾個檔
   SHARDS: 1024, // 遊戲頁面的資料分成幾個檔，點進遊戲時才讀其中一個

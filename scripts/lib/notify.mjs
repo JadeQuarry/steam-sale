@@ -1,5 +1,5 @@
 // 收藏特價通知：讀出誰開了通知、收藏了什麼，跟兩個網站現在的特價比對，把新開始的特價發到手機。
-// 每款遊戲每一波特價只通知一次：發過就留一個記號，特價結束才擦掉。
+// 每款遊戲每一波特價只通知一次：發過就留一個記號，特價結束才擦掉。SSShop PC 另外還會通知新的限時免費遊戲。
 // 執行紀錄和狀態檔都是公開的，所以只能寫數量；記號要用 markOf() 打亂，看不出是誰、哪一款遊戲。
 import '../../site/tags.js';
 import { markOf, okHost, open, send } from './push.mjs';
@@ -9,6 +9,7 @@ const HOME = 'https://jadequarry.github.io';
 const MAX_EACH = 3; // 一次開始特價的超過幾款，就合成一則
 const MAX_FAVS = 300; // 一台裝置最多看幾款，跟 site/push.js 一樣
 const PAGE = 300; // 一次讀幾筆登記（資料庫規則的上限）
+const SOON = { r: 20, q: 70 }; // 「快改成付費」的多半很冷門，評論滿幾則、好評幾 % 以上才通知
 const DAY = 86400;
 
 // ───────── 文字 ─────────
@@ -16,11 +17,11 @@ const TW = 8 * 3600; // 臺灣時間
 const money = (v) => 'NT$' + Math.round(v).toLocaleString('en-US');
 const short = (s, n) => ([...s].length > n ? [...s].slice(0, n - 1).join('') + '…' : s);
 // 特價多半在凌晨結束，只寫日期會讓人以為還有一整天，所以連時間一起寫
-function until(end) {
-  if (!end) return '';
-  const d = new Date((end + TW) * 1000);
-  return `，${d.getUTCMonth() + 1}/${d.getUTCDate()} ${d.toISOString().slice(11, 16)} 截止`;
+function clock(sec) {
+  const d = new Date((sec + TW) * 1000);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${d.toISOString().slice(11, 16)}`;
 }
+const until = (end) => (end ? `，${clock(end)} 截止` : '');
 
 // ───────── 兩個網站的資料 ─────────
 // look(收藏的編號) 回傳 { key, name, link, rows: 各地區的價格，由便宜排到貴 }；沒有資料或被隱藏就回傳 null
@@ -48,6 +49,17 @@ const PC = {
     };
   },
   say: (d) => (d.pct >= 100 || !d.now ? `現在領取就是你的（原價 ${money(d.reg)}）` : `${money(d.now)}（原價 ${money(d.reg)}）`) + until(d.end),
+  // 限時免費的遊戲（追加內容不通知）。成人向的不管網站有沒有開放都不通知，免得出現在鎖定畫面上
+  free: 'free.json',
+  gifts({ free, marks, bans, live }) {
+    const ok = (g) => { const m = marks['est' + g.id.toString(36).padStart(2, '0')] || {}; return !m.h && !bans.has(g.id) && !isAdult(m, !!(g.f & 64)); };
+    const day = (w) => `${Number(w.slice(5, 7))}/${Number(w.slice(8, 10))}`;
+    return [
+      ...(free.gift || []).filter((g) => live(g.t)).map((g) => ({ g, kind: '限時免費', text: `現在領取就是你的（原價 ${money(g.o)}）${until(g.t)}`, end: g.t })),
+      ...(free.soon || []).filter((g) => g.r >= SOON.r && g.q >= SOON.q).map((g) => ({ g, kind: '快改成付費', text: `${g.w ? `${day(g.w)} 起要收費` : '開發者說快要收費了'}，現在領了就一直是你的。`, end: 0 })),
+      ...(free.week || []).filter((g) => live(g.t)).map((g) => ({ g, kind: '免費週末', text: `可以免費玩到 ${clock(g.t)}，之後要買才能繼續。`, end: g.t })),
+    ].filter((x) => ok(x.g)).map(({ g, kind, text, end }) => ({ m: `${kind}:${g.id}`, id: g.id, name: g.n, kind, text, end, link: `#g/${g.id}` }));
+  },
 };
 
 // 名稱像成人向的遊戲。跟 SSShop 的 site/app.js 用同一份，那邊改了這裡也要改
@@ -146,7 +158,7 @@ function unpack(keys, { id, d, at }) {
 async function readSite(site, list, { cfg, fetch: f, get, now }) {
   const file = (name) => get(`${site.url}data/${name}?t=${Math.floor(now / 1000)}`); // 後面的時間讓它不要給舊的
   const db = globalThis.SSTags.firebase({ apiKey: cfg.apiKey, projectId: cfg.projectId, store: { get: (k, x) => x, set() {} }, fetch: f, docs: site.docs });
-  const [meta, conf] = await Promise.all([file('meta.json'), db.getSite()]);
+  const [meta, conf, free] = await Promise.all([file('meta.json'), db.getSite(), site.free ? file(site.free) : null]);
   const shards = new Map();
   let want = new Set(list.flatMap((r) => r.favs));
   for (let step = 0; step < 4 && want.size; step++) {
@@ -163,7 +175,8 @@ async function readSite(site, list, { cfg, fetch: f, get, now }) {
     }
   }
   const off = Array.isArray(conf.site.off) ? conf.site.off : [];
-  return site.open({ meta, shards, site: { off }, marks: conf.games, bans, live: (end) => !end || end * 1000 > now });
+  const live = (end) => !end || end * 1000 > now;
+  return { look: site.open({ meta, shards, site: { off }, marks: conf.games, bans, live }), gifts: free ? site.gifts({ free, marks: conf.games, bans, live }) : [] };
 }
 
 // ───────── 主程式 ─────────
@@ -202,9 +215,12 @@ export async function run({ keys, cfg, state = {}, now = new Date(), force = fal
     const old = { at: 0, seen: {}, subs: {}, ...state[site.id] };
     const mine = list.filter((r) => r.site === site && !next.dead[deadMark(r)]);
     const found = new Map(); // 收藏的編號 → 現在的特價
+    let gifts = []; // 現在有哪些限時免費
     try {
       if (mine.length) {
-        const look = await readSite(site, mine, { cfg, fetch: f, get, now });
+        const got = await readSite(site, mine, { cfg, fetch: f, get, now });
+        const { look } = got;
+        gifts = got.gifts;
         // 發之前先把每一款都查好：資料有問題就會停在這裡，不會發到一半才出錯、下次又重發
         for (const r of mine) for (const id of r.favs) if (!found.has(id)) found.set(id, look(id));
       }
@@ -216,17 +232,17 @@ export async function run({ keys, cfg, state = {}, now = new Date(), force = fal
     const cur = (next[site.id] = { at: Math.floor(now / 1000), seen: {}, subs: {} });
     const n = { ok: 0, gone: 0, retry: 0 };
     const notes = new Map(); // 沒送成功的原因 → 幾次
-    for (const r of mine) await check(r, { site, old, cur, found, n, notes });
+    for (const r of mine) await check(r, { site, old, cur, found, gifts, n, notes });
     log(`${site.name}：${mine.length} 台裝置開著通知，送出 ${n.ok} 則${n.retry ? `，${n.retry} 則沒送成功，下次再試` : ''}${n.gone ? `，${n.gone} 台已經失效` : ''}`);
     for (const [why, times] of notes) log(`　${why}（${times} 次）`);
   }
   return next;
 
-  async function check(r, { site, old, cur, found, n, notes }) {
+  async function check(r, { site, old, cur, found, gifts, n, notes }) {
     const push = async (title, body, link, end) => {
       const ttl = Math.max(3600, Math.min(3 * DAY, end ? Math.floor(end - now / 1000) : 3 * DAY)); // 手機沒開機時最多幫忙留三天，特價結束就不用送了
       let res;
-      for (let i = 0; i < 3; i++) { // 一天只檢查一次，所以送不出去要當場再試；三次都不行才留到下次
+      for (let i = 0; i < 3; i++) { // 送不出去就當場再試；三次都不行才留到下次檢查
         if (i) await new Promise((done) => setTimeout(done, wait * 2 * i));
         res = await send(keys, r.sub, { web_push: 8030, notification: { title, body, lang: 'zh-Hant', navigate: site.url + link } }, { fetch: f, contact: PC.url, ttl, note: (x) => notes.set(x, (notes.get(x) || 0) + 1) });
         if (res !== 'retry') break;
@@ -255,9 +271,10 @@ export async function run({ keys, cfg, state = {}, now = new Date(), force = fal
       const body = !all.length ? '按星號收藏遊戲，開始特價時會在這裡通知你。'
         : on ? `收藏的 ${all.length} 款裡，現在有 ${on} 款正在特價。之後有遊戲開始特價，會在這裡通知你。`
           : `收藏的 ${all.length} 款現在都沒有特價，開始特價時會在這裡通知你。`;
-      if (!(await push('特價通知已開啟', body, '#fav'))) return;
+      if (!(await push('特價通知已開啟', body + (gifts.length ? `現在有 ${gifts.length} 款限時免費，在「免費」頁最上面。` : ''), '#fav'))) return;
       cur.subs[sub] = 1;
       for (const x of all) keep(x.deals);
+      keep(gifts);
       return;
     }
     cur.subs[sub] = 1;
@@ -272,6 +289,19 @@ export async function run({ keys, cfg, state = {}, now = new Date(), force = fal
       if (x.known || (seen.length && !fresh.includes(x.low))) keep(fresh);
       else news.push({ ...x, fresh, d: fresh.reduce((a, b) => (b.twd < a.twd ? b : a)) });
     }
+    // 新的限時免費先講，收藏的特價後講（後送的在手機上排上面）。收藏的遊戲限時免費時，下面本來就會通知
+    const free = gifts.filter((x) => !old.seen[mark(x)] && !(x.kind === '限時免費' && r.favs.includes(x.id)));
+    keep(gifts.filter((x) => !free.includes(x)));
+    if (free.length > MAX_EACH) {
+      if (await push(`${free.length} 款新的限時免費`, free.slice(0, 4).map((x) => `${short(x.name, 24)} ${x.kind}`).join('、') + (free.length > 4 ? ' 等' : ''), '#gift', Math.max(...free.map((x) => x.end)))) keep(free);
+    } else {
+      for (const x of [...free].reverse()) {
+        if (next.dead[deadMark(r)]) return;
+        if (await push(`${short(x.name, 60)}　${x.kind}`, x.text, x.link, x.end)) keep([x]);
+      }
+    }
+    if (next.dead[deadMark(r)]) return;
+
     news.sort((a, b) => b.d.pct - a.d.pct);
     if (news.length > MAX_EACH) {
       const names = news.slice(0, 4).map((x) => `${short(x.name, 24)} ${saleText(x.d.pct)}`).join('、');

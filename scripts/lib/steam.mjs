@@ -17,15 +17,15 @@ export const DATA_FULL = { ...DATA_BASE, include_basic_info: true, include_scree
 export const SORT_ID = 2; // 依編號排：翻頁途中順序不會變，最不容易漏
 export const SORT_TOP = 12; // 依該地區的熱銷排行
 
-// free：false 只要付費的、true 只要免費的、null 都要
-export function queryUrl({ cc, lang = 'english', start = 0, count = 1000, sort = SORT_ID, discounted = false, free = false, data }) {
+// free：false 只要付費的、true 只要免費的、null 都要；type：games 遊戲、dlc 追加內容；cut：折扣至少幾 %
+export function queryUrl({ cc, lang = 'english', start = 0, count = 1000, sort = SORT_ID, discounted = false, free = false, type = 'games', cut = 0, data }) {
   const q = {
     query: {
       start, count, sort,
       filters: {
         released_only: true,
-        type_filters: { include_games: true },
-        ...(free === null ? {} : { price_filters: free ? { only_free_items: true } : { exclude_free_items: true, ...(discounted ? { min_discount_percent: 1 } : {}) } }),
+        type_filters: { [`include_${type}`]: true },
+        ...(cut ? { price_filters: { min_discount_percent: cut } } : free === null ? {} : { price_filters: free ? { only_free_items: true } : { exclude_free_items: true, ...(discounted ? { min_discount_percent: 1 } : {}) } }),
       },
     },
     context: { language: lang, country_code: cc },

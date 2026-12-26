@@ -12,14 +12,15 @@ const H = (n) => (n.toString(16).padStart(8, '0') + 'ab12cd34ef56ab78cd90ef12ab3
 
 // 一款假遊戲。price：{ 地區: [原價, 特價或 null, 截止秒數] }（都是一般金額，不是放大 100 倍的）
 // pack：同樣的寫法，代表有個更便宜的組合包，Steam 會把它當成「最划算的買法」
-// free：免費遊戲；players：現在幾個人在玩；lost：免費查詢會漏掉它；type：0 遊戲、1 試玩版
+// free：免費遊戲；players：現在幾個人在玩；lost：免費查詢會漏掉它；type：0 遊戲、1 試玩版；parent：追加內容的本體編號
+// news：開發者的公告 [{ title, text, day: 幾天前 }]
 // keep：限時免費送到什麼時候；odd：明明要錢，Steam 卻歸在免費遊戲裡；week：免費週末 [開始, 結束]
 export function game(id, o = {}) {
   return {
     id, zh: o.zh || `遊戲${id}`, en: o.en || `Game ${id}`, ja: o.ja || o.en || `Game ${id}`, sc: o.sc || o.en || `Game ${id}`,
     reviews: o.reviews ?? 500, pct: o.pct ?? 90, zhReviews: o.zhReviews ?? 20, zhPct: o.zhPct ?? 80,
     langs: o.langs || [0, 7], audio: o.audio || [0], tags: o.tags || [19, 21], desc: o.desc || [], cats: o.cats || [2, 28], deck: o.deck ?? 3, hidden: !!o.hidden,
-    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000, free: !!o.free, players: o.players, keep: o.keep || 0, odd: !!o.odd, week: o.week, lost: !!o.lost, type: o.type || 0, pub: o.pub, dev: o.dev,
+    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000, free: !!o.free, players: o.players, keep: o.keep || 0, odd: !!o.odd, week: o.week, lost: !!o.lost, type: o.parent ? 4 : o.type || 0, parent: o.parent, news: o.news || [], pub: o.pub, dev: o.dev,
   };
 }
 
@@ -33,6 +34,8 @@ export class MockSteam {
     this.noItems = false; // 假裝「指定編號查遊戲」這個介面壞掉
     this.noFree = false; // 假裝查不到免費遊戲
     this.noPlayers = false; // 假裝查不到在線人數
+    this.noNews = false; // 假裝查不到公告
+    this.now = Date.parse('2026-12-25T06:00:00Z'); // 公告的日期從這一天往回算
     this.rates = true;
     this.fetch = this.fetch.bind(this);
   }
@@ -43,6 +46,7 @@ export class MockSteam {
     if (g.desc.length) it.content_descriptorids = g.desc;
     if (g.free) it.is_free = true;
     if (g.keep) it.is_free = it.is_free_temporarily = true;
+    if (g.parent) it.related_items = { parent_appid: g.parent };
     if (g.week) it.free_weekend = { start_time: g.week[0], end_time: g.week[1] };
     const cur = this.badCurrency.has(cc) ? 'EUR' : { TW: 'TWD', JP: 'JPY', US: 'USD', HK: 'HKD' }[cc];
     const cents = (x) => String(Math.round(x * 100));
@@ -94,6 +98,13 @@ export class MockSteam {
       const top = this.noPlayers ? [] : [...this.games.values()].filter((g) => g.players).sort((a, b) => b.players - a.players).slice(0, 3);
       return json({ response: { ranks: top.map((g, k) => ({ rank: k + 1, appid: g.id, concurrent_in_game: g.players, peak_in_game: g.players * 2 })) } });
     }
+    if (u.pathname.includes('GetNewsForApp')) {
+      const g = this.games.get(Number(u.searchParams.get('appid')));
+      this.log.push({ kind: 'news', id: g && g.id });
+      if (this.noNews || !g) return new Response('no', { status: 403 });
+      const max = Number(u.searchParams.get('maxlength')) || Infinity;
+      return json({ appnews: { appid: g.id, newsitems: g.news.map((n, k) => ({ gid: String(g.id * 100 + k), title: n.title, url: `https://steamstore-a.akamaihd.net/news/externalpost/x/${g.id * 100 + k}`, contents: (n.text || '').slice(0, max), date: Math.floor(this.now / 1000) - (n.day || 0) * 86400, feedname: n.feed || 'steam_community_announcements' })).filter((n) => !u.searchParams.get('feeds') || u.searchParams.get('feeds') === n.feedname).slice(0, Number(u.searchParams.get('count'))) } });
+    }
     const q = JSON.parse(u.searchParams.get('input_json'));
     const cc = q.context.country_code;
     const pf = (q.query && q.query.filters.price_filters) || {};
@@ -105,7 +116,11 @@ export class MockSteam {
       if (this.noItems) return new Response('no', { status: 404 });
       return json({ response: { store_items: q.ids.map(({ appid }) => (this.games.get(appid) ? this.item(this.games.get(appid), q.context, q.data_request) : { appid, id: appid, success: 8 })).filter((x) => x.success === 1) } });
     }
-    let list = [...this.games.values()].filter((g) => (cc === HOME ? !g.noTW : true) && (pf.only_free_items ? (g.free || g.keep || g.odd) && !g.lost && !g.type : pf.exclude_free_items ? !g.free && !g.keep && !g.odd && g.price[cc] !== undefined : g.free || g.price[cc] !== undefined) && (!pf.min_discount_percent || ((g.pack[cc] || g.price[cc])[1] ?? null) !== null) && !this.miss.has(`${cc}:${g.id}`));
+    // 折扣門檻填 99 會連送的一起列出來；填 100 等於沒填（照 2026-12-26 的真實回應）
+    const cut = pf.min_discount_percent < 100 ? pf.min_discount_percent : 0;
+    const off = (g) => { const p = g.pack[cc] || g.price[cc]; return g.keep ? 100 : p && (p[1] ?? null) !== null ? (1 - p[1] / p[0]) * 100 : 0; };
+    const dlc = !!q.query.filters.type_filters.include_dlc;
+    let list = [...this.games.values()].filter((g) => (cc === HOME ? !g.noTW : true) && dlc === (g.type === 4) && (pf.only_free_items ? (g.free || g.keep || g.odd) && !g.lost && !g.type : pf.exclude_free_items ? !g.free && !g.keep && !g.odd && g.price[cc] !== undefined : g.free || g.price[cc] !== undefined) && (!cut || off(g) >= Math.min(cut, 99.5)) && !this.miss.has(`${cc}:${g.id}`));
     list.sort(q.query.sort === 12 ? (a, b) => b.reviews - a.reviews : (a, b) => a.id - b.id);
     const total = list.length;
     list = list.slice(q.query.start, q.query.start + q.query.count);

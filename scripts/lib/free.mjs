@@ -10,7 +10,7 @@ export function byRecommend(good) {
   return (a, b) => s(b) - s(a) || b.r - a.r || a.id - b.id;
 }
 
-// 回傳 { list, sold }；抓不到就回傳 null，由呼叫的人沿用上次的。last＝上次的在線人數（編號 → 人數）
+// 回傳 { list, sold, all }；all＝全部沒有標價的免費遊戲（編號 → 基本資料）。抓不到就回傳 null，由呼叫的人沿用上次的。last＝上次的在線人數（編號 → 人數）
 // sold＝混在免費遊戲裡、其實有標價的：正在限時免費的（現在 0 元），以及戰地風雲 6 這種本體要錢的。它們不在付費清單裡，所以要另外查價格
 export async function fetchFree(http, { crawlOpt = {}, sleep, expired, lim, last = new Map(), log = () => {} }) {
   const all = new Map();
@@ -50,5 +50,5 @@ export async function fetchFree(http, { crawlOpt = {}, sleep, expired, lim, last
     return { id, ...all.get(id), pl: now ?? last.get(id) ?? 0 };
   }).sort((a, b) => heat(b) - heat(a) || a.id - b.id).slice(0, lim('FREE_KEEP')).sort(byRecommend(lim('FREE_GOOD')));
   log(`  免費遊戲 ${r.got} 款，候選 ${pick.size} 款${missing ? `（${missing} 款查不到在線人數）` : ''}，選出 ${list.length} 款；其實有標價的 ${sold.size} 款`);
-  return { list, sold: [...sold].map(([id, g]) => ({ id, g })) };
+  return { list, sold: [...sold].map(([id, g]) => ({ id, g })), all };
 }

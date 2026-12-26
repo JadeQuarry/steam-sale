@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 主程式：向 Steam 抓各地區的特價 → 換算匯率 → 累積最低價 → 產生網頁要讀的資料檔。
-// 用法：node scripts/fetch.mjs      （GitHub Actions 每天會自動執行一次）
+// 用法：node scripts/fetch.mjs      （GitHub Actions 每天會自動執行三次）
+// 環境變數 ONLY=gifts：只更新限時免費，價格都沿用上次的（平常「定時檢查」發現有變動時用）
 //
 // 三個資料夾：
 //   state/      一定要留住的紀錄（從哪天開始追蹤、臺灣區的最低價），存在 repository 的 state 分支
@@ -13,9 +14,11 @@ import { COUNTRIES, DATA_VERSION, HOME, HOST_LIMITS, USER_AGENT, limit } from '.
 import { createHttp } from './lib/http.mjs';
 import { getRates } from './lib/rates.mjs';
 import { crawl, topIds, getItems, getTagNames, parseBase, parseDetail, parsePrice, parseSingle, DATA_PRICE, DATA_OPTIONS, DATA_BASE, DATA_FULL, F } from './lib/steam.mjs';
-import { Region, onSale, P, C } from './lib/prices.mjs';
+import { Region, onSale, P, O, C } from './lib/prices.mjs';
 import { buildSite } from './lib/build.mjs';
 import { fetchFree } from './lib/free.mjs';
+import { findGifts, findWeeks, nowPaid, weekSpotter, signOf } from './lib/gifts.mjs';
+import { findSoon } from './lib/soon.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -85,19 +88,24 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   // 上次發現「有標價、卻被 Steam 歸在免費」的遊戲（見 lib/free.mjs）：付費清單裡看不到它們，但不是下架
   const lastFree = await readJson(K('free.json'), null);
   const odd = new Set(((lastFree && lastFree.sold) || []).map((x) => x.id));
+  // 上次更新網站時有哪些限時免費（「定時檢查」拿它比對有沒有變動）
+  const lastGifts = await readJson(S('gifts.json'), { week: [], soon: [] });
   // 免費週末：平常要錢、這幾天可以免費玩（編號 → 截止時間）。翻臺灣區的清單和熱銷排行時順便記下來
   const week = new Map();
-  const spotWeek = ({ appid, free_weekend: w }) => {
-    if (w && w.start_time <= nowSec && w.end_time > nowSec) week.set(appid, w.end_time);
-  };
+  const spotWeek = weekSpotter(week, nowSec);
+
+  // 只更新限時免費：其他都沿用快取。沒有快取可用就照常完整更新
+  const light = env.ONLY === 'gifts' && games.size > 0 && detail.size > 0 && regions.get(HOME).map.size > 0 && !!meta.at;
 
   // ── 1. 匯率 ──
-  const rr = await getRates(http, [...new Set(countries.map((c) => c.cur))]);
-  if (rr) {
-    meta.rates = rr.rates;
-    meta.ratesDate = rr.date;
-  } else if (meta.rates) warn('匯率來源暫時連不上，沿用上次的匯率');
-  else throw new Error('拿不到匯率，而且沒有上次的匯率可用');
+  if (!light) {
+    const rr = await getRates(http, [...new Set(countries.map((c) => c.cur))]);
+    if (rr) {
+      meta.rates = rr.rates;
+      meta.ratesDate = rr.date;
+    } else if (meta.rates) warn('匯率來源暫時連不上，沿用上次的匯率');
+    else throw new Error('拿不到匯率，而且沒有上次的匯率可用');
+  }
 
   // ── 2. 臺灣區：名稱、好評率、語言、價格 ──
   const setBase = (it, extra = 0) => {
@@ -165,94 +173,119 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   }
 
   const home = countries.find((c) => c.cc === HOME);
-  const homeFull = !games.size || !detail.size || today - (meta.region[HOME]?.full ?? -99) >= lim('FULL_DAYS');
-  log(`── 臺灣區（${homeFull ? '全部遊戲＋詳細資料' : '只抓特價中的'}）──`);
-  const touched = new Set();
-  const hr = await fetchRegion(home, {
-    full: homeFull, data: homeFull ? DATA_FULL : DATA_BASE,
-    onItem: (it) => {
-      if (!setBase(it)) return;
-      spotWeek(it);
-      touched.add(it.appid);
-      if (homeFull) setDetail(it);
-    },
-  });
-  if (!hr.ok) throw new Error(`臺灣區抓取失敗：${hr.why}`);
-  if (hr.got < hr.total * 0.5) throw new Error(`臺灣區只抓到 ${hr.got}／${hr.total} 款，這次先不更新`);
-  if (homeFull && hr.complete) {
-    // 已經下架的（而且別的地區也沒有）從名單移除
-    for (const [id, g] of games) if (!touched.has(id) && !odd.has(id) && !(g.f & F.NOTW)) (games.delete(id), detail.delete(id));
+  const homeFull = !light && (!games.size || !detail.size || today - (meta.region[HOME]?.full ?? -99) >= lim('FULL_DAYS'));
+  if (light) log('── 只更新限時免費，價格沿用上次的 ──');
+  else {
+    log(`── 臺灣區（${homeFull ? '全部遊戲＋詳細資料' : '只抓特價中的'}）──`);
+    const touched = new Set();
+    const hr = await fetchRegion(home, {
+      full: homeFull, data: homeFull ? DATA_FULL : DATA_BASE,
+      onItem: (it) => {
+        if (!setBase(it)) return;
+        spotWeek(it);
+        touched.add(it.appid);
+        if (homeFull) setDetail(it);
+      },
+    });
+    if (!hr.ok) throw new Error(`臺灣區抓取失敗：${hr.why}`);
+    if (hr.got < hr.total * 0.5) throw new Error(`臺灣區只抓到 ${hr.got}／${hr.total} 款，這次先不更新`);
+    if (homeFull && hr.complete) {
+      // 已經下架的（而且別的地區也沒有）從名單移除
+      for (const [id, g] of games) if (!touched.has(id) && !odd.has(id) && !(g.f & F.NOTW)) (games.delete(id), detail.delete(id));
+    }
   }
 
   // 熱銷排行（清單的預設排序）
   const rankSale = new Map();
   const rankAll = new Map();
   (await topIds(http, { cc: HOME, pages: lim('RANK_PAGES'), size: lim('PAGE_SIZE'), discounted: true, ...(sleep ? { sleep } : {}) })).forEach((id, k) => rankSale.set(id, k));
-  (await topIds(http, { cc: HOME, pages: 3, size: lim('PAGE_SIZE'), free: null, data: DATA_PRICE, onItem: spotWeek, ...(sleep ? { sleep } : {}) })).forEach((id, k) => rankAll.set(id, k));
+  (await findWeeks(http, { week, nowSec, known: lastGifts.week, size: lim('PAGE_SIZE'), sleep })).forEach((id, k) => rankAll.set(id, k));
   if (!rankSale.size) warn('熱銷排行這次沒抓到，清單改用評論數排序');
 
-  // ── 3. 其他地區 ──
-  log('── 其他地區 ──');
-  const others = countries.filter((c) => c.cc !== HOME);
-  // 沒特價的定價：還沒抓過的地區這次就抓齊，之後每次輪流更新幾個。
-  // 最久沒更新的先，同樣久的話美國（英文名）與日本（日文名）優先
-  const prefer = (c) => (c.cc === 'US' ? 0 : c.cc === 'JP' ? 1 : c.cc === 'CN' ? 2 : 3);
-  const lastFull = (c) => meta.region[c.cc]?.full ?? 0;
-  others.sort((a, b) => lastFull(a) - lastFull(b) || prefer(a) - prefer(b));
-  const fullSet = new Set(others.filter((c, k) => k < lim('FULL_PER_RUN') || !lastFull(c)).map((c) => c.cc));
-  const stuck = [];
-  for (const c of others) {
-    const r = expired() ? { ok: false, why: '這次時間不夠' } : await fetchRegion(c, { full: fullSet.has(c.cc), data: DATA_PRICE });
-    if (r.ok) continue;
-    stuck.push(c.name);
-    (meta.region[c.cc] ||= {}).stale = 1;
-    log(`  ${c.name} ${c.cc}：${r.why}，沿用上次的資料`);
-  }
-  if (stuck.length) warn(`這次沒更新到：${stuck.join('、')}（沿用上次的價格）`);
-
-  // ── 4. 補資料：臺灣沒賣、但別區在特價的遊戲；以及還沒有詳細資料的新遊戲 ──
-  let left = lim('ITEM_LOOKUPS');
-  const unknown = new Map(); // 地區 → 編號
-  const asked = new Set();
-  for (const c of others) {
-    for (const [id, v] of regions.get(c.cc).map) {
-      if (games.has(id) || asked.has(id) || !onSale(v, nowSec)) continue;
-      asked.add(id);
-      if (!unknown.has(c.cc)) unknown.set(c.cc, []);
-      unknown.get(c.cc).push(id);
+  if (!light) {
+    // ── 3. 其他地區 ──
+    log('── 其他地區 ──');
+    const others = countries.filter((c) => c.cc !== HOME);
+    // 沒特價的定價：還沒抓過的地區這次就抓齊，之後每次輪流更新幾個。
+    // 最久沒更新的先，同樣久的話美國（英文名）與日本（日文名）優先
+    const prefer = (c) => (c.cc === 'US' ? 0 : c.cc === 'JP' ? 1 : c.cc === 'CN' ? 2 : 3);
+    const lastFull = (c) => meta.region[c.cc]?.full ?? 0;
+    others.sort((a, b) => lastFull(a) - lastFull(b) || prefer(a) - prefer(b));
+    const fullSet = new Set(others.filter((c, k) => k < lim('FULL_PER_RUN') || !lastFull(c)).map((c) => c.cc));
+    const stuck = [];
+    for (const c of others) {
+      const r = expired() ? { ok: false, why: '這次時間不夠' } : await fetchRegion(c, { full: fullSet.has(c.cc), data: DATA_PRICE });
+      if (r.ok) continue;
+      stuck.push(c.name);
+      (meta.region[c.cc] ||= {}).stale = 1;
+      log(`  ${c.name} ${c.cc}：${r.why}，沿用上次的資料`);
     }
+    if (stuck.length) warn(`這次沒更新到：${stuck.join('、')}（沿用上次的價格）`);
+
+    // ── 4. 補資料：臺灣沒賣、但別區在特價的遊戲；以及還沒有詳細資料的新遊戲 ──
+    let left = lim('ITEM_LOOKUPS');
+    const unknown = new Map(); // 地區 → 編號
+    const asked = new Set();
+    for (const c of others) {
+      for (const [id, v] of regions.get(c.cc).map) {
+        if (games.has(id) || asked.has(id) || !onSale(v, nowSec)) continue;
+        asked.add(id);
+        if (!unknown.has(c.cc)) unknown.set(c.cc, []);
+        unknown.get(c.cc).push(id);
+      }
+    }
+    let added = 0;
+    for (const [cc, ids] of unknown) {
+      const part = ids.slice(0, Math.max(0, left));
+      left -= part.length;
+      if (part.length) await getItems(http, { cc, lang: 'tchinese', ids: part, data: DATA_FULL, expired, onItem: (it) => { if (setBase(it, F.NOTW)) { setDetail(it); added++; } } });
+    }
+    const noDetail = [...games.keys()].filter((id) => !detail.has(id)).sort((a, b) => games.get(b).r - games.get(a).r).slice(0, Math.max(0, left));
+    if (noDetail.length) await getItems(http, { cc: HOME, lang: 'tchinese', ids: noDetail, data: DATA_FULL, expired, onItem: (it) => { if (it.basic_info) setDetail(it); } });
+    if (added || noDetail.length) log(`補資料：臺灣區沒賣的 ${num(added)} 款、新遊戲的詳細資料 ${num(noDetail.length)} 款`);
   }
-  let added = 0;
-  for (const [cc, ids] of unknown) {
-    const part = ids.slice(0, Math.max(0, left));
-    left -= part.length;
-    if (part.length) await getItems(http, { cc, lang: 'tchinese', ids: part, data: DATA_FULL, expired, onItem: (it) => { if (setBase(it, F.NOTW)) { setDetail(it); added++; } } });
-  }
-  const noDetail = [...games.keys()].filter((id) => !detail.has(id)).sort((a, b) => games.get(b).r - games.get(a).r).slice(0, Math.max(0, left));
-  if (noDetail.length) await getItems(http, { cc: HOME, lang: 'tchinese', ids: noDetail, data: DATA_FULL, expired, onItem: (it) => { if (it.basic_info) setDetail(it); } });
-  if (added || noDetail.length) log(`補資料：臺灣區沒賣的 ${num(added)} 款、新遊戲的詳細資料 ${num(noDetail.length)} 款`);
 
   // ── 5. 免費遊戲（放在價格都抓完之後：在線人數要查很多次，萬一被限速也不影響價格） ──
   log('── 免費遊戲 ──');
-  let free = expired() ? null : await fetchFree(http, { crawlOpt, sleep, expired, lim, log, last: new Map(((lastFree && lastFree.list) || []).map((x) => [x.id, x.pl])) });
-  if (!free) {
-    warn(`免費遊戲這次沒更新到${lastFree ? '，沿用上次的' : ''}`);
-    free = lastFree || { list: [], sold: [] };
+  let gifts = await findGifts(http, crawlOpt);
+  if (!gifts && light) throw new Error('查不到限時免費，這次先不更新');
+  if (!gifts) {
+    warn('限時免費這次沒更新到');
+    gifts = { games: [], dlc: [] };
   }
+  let free = lastFree;
+  if (!light) {
+    free = expired() ? null : await fetchFree(http, { crawlOpt, sleep, expired, lim, log, last: new Map(((lastFree && lastFree.list) || []).map((x) => [x.id, x.pl])) });
+    if (!free) warn(`免費遊戲這次沒更新到${lastFree ? '，沿用上次的' : ''}`);
+  }
+  // 快改成付費的：完整更新時讀公告找，平常只看上次找到的有沒有已經開始收費
+  let soon = await readJson(S('soon.json'), {});
+  let newsAt = null;
+  if (free && free.all) {
+    const got = await findSoon(http, { all: free.all, last: { hits: soon, at: await readJson(K('news.json'), {}) }, nowSec, lim, expired, log });
+    soon = got.hits;
+    newsAt = got.at;
+  } else for (const id of await nowPaid(http, Object.keys(soon).map(Number))) delete soon[id];
+  const { all: _all, ...kept } = free || lastFree || {};
+  free = { list: [], sold: [], ...kept };
   const freeIds = new Set(free.list.map((x) => x.id));
+  const giftIds = new Set(gifts.games.map((x) => x.id));
+  for (const x of gifts.games) if (!free.sold.some((y) => y.id === x.id)) free.sold.push({ id: x.id, g: x.g });
   const sold = free.sold.map((x) => x.id);
   for (const x of free.sold) games.set(x.id, x.g);
-  for (const c of sold.length ? countries : []) {
+  // 只更新限時免費時，只要查正在送的，和提早收回的（記錄上還是 0 元、其實已經不送了）
+  const ask = light ? [...giftIds, ...[...regions.get(HOME).map].filter(([id, v]) => v[P] === 0 && v[O] > 0 && onSale(v, nowSec) && !giftIds.has(id)).map((x) => x[0])] : sold;
+  for (const c of ask.length ? countries : []) {
     const rg = regions.get(c.cc);
     if (!rg.map.size) continue;
     rg.first = !lastFree; // 第一次查到它們：不知道特價是哪天開始的
-    await getItems(http, { cc: c.cc, lang: c.lang || 'english', ids: sold, size: 50, data: DATA_OPTIONS, expired, onItem: (it) => { const price = parseSingle(it); price ? rg.put(it.appid, price, today) : rg.map.delete(it.appid); } });
+    await getItems(http, { cc: c.cc, lang: c.lang || 'english', ids: ask, size: 50, data: DATA_OPTIONS, expired, onItem: (it) => { const price = parseSingle(it); price ? rg.put(it.appid, price, today) : rg.map.delete(it.appid); } });
     rg.first = false;
   }
   // 特價的熱銷排行也沒有它們：照全部遊戲的熱銷排行，插回該在的位置
   for (const id of rankSale.size ? sold : []) if (rankAll.has(id)) rankSale.set(id, [...rankSale.keys()].filter((x) => rankAll.get(x) < rankAll.get(id)).length - 0.5);
   {
-    const all = [...freeIds, ...sold];
+    const all = [...new Set([...freeIds, ...Object.keys(soon).map(Number), ...sold])];
     // 遊戲頁的詳細資料、搜尋用的外文名稱：缺的才補；臺灣區整批更新時一起重抓
     const need = all.filter((id) => homeFull || !detail.has(id));
     if (need.length) await getItems(http, { cc: HOME, lang: 'tchinese', ids: need, data: DATA_FULL, expired, onItem: (it) => { if (it.basic_info) setDetail(it); } });
@@ -262,25 +295,39 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
     }
   }
 
-  const tagNames = (await getTagNames(http)) || (await readJson(K('tags.json'), null));
+  // 限時送的追加內容：附上本體的名稱
+  const nameOf = new Map([...games, ...free.list.map((x) => [x.id, x])].map(([id, g]) => [id, g]));
+  const orphan = [...new Set(gifts.dlc.map((x) => x.parent))].filter((id) => id && !nameOf.has(id));
+  if (orphan.length) await getItems(http, { cc: HOME, lang: 'tchinese', ids: orphan, data: DATA_BASE, onItem: (it) => { if (it.name) nameOf.set(it.appid, parseBase(it)); } });
+  const dlc = gifts.dlc.map(({ id, g, price, parent }) => ({ id, n: g.n, i: g.i, f: g.f | ((nameOf.get(parent) || { f: 0 }).f & F.ADULT), o: price.o / 100, t: price.e, pid: parent, pn: (nameOf.get(parent) || { n: '' }).n }));
+
+  const tagNames = (!light && (await getTagNames(http))) || (await readJson(K('tags.json'), null));
   if (!tagNames) warn('標籤的中文名稱這次沒抓到');
 
   // ── 6. 產生網頁資料 ──
-  meta.notes = notes;
-  const site = await buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim, free, week });
-  log(`── 完成 ── 遊戲 ${num(site.games)} 款（有詳細資料 ${num(site.withInfo)}），特價清單 熱門 ${num(site.on[0] + site.on[1])}＋其餘 ${num(site.on[2])}；免費 ${num(site.free.n)}（限時免費 ${site.free.gifts}、免費週末 ${site.free.weeks}）`);
+  if (!light) {
+    meta.notes = notes;
+    meta.at = now.toISOString(); // 價格是什麼時候抓的
+  }
+  const site = await buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim, free, week, dlc, soon: Object.entries(soon).map(([id, x]) => ({ id: Number(id), ...x })) });
+  log(`── 完成 ── 遊戲 ${num(site.games)} 款（有詳細資料 ${num(site.withInfo)}），特價清單 熱門 ${num(site.on[0] + site.on[1])}＋其餘 ${num(site.on[2])}；免費 ${num(site.free.n)}（限時免費 ${site.free.gifts}、快改成付費 ${site.free.soon}、免費週末 ${site.free.weeks}、追加內容 ${site.free.dlc}）`);
 
   // ── 7. 存檔，下次接著用 ──
-  const { notes: _n, sinceDay: _d, ...keep } = meta;
+  const { sinceDay: _d, ...keep } = meta;
   await writeJson(S('version.json'), { v: DATA_VERSION });
-  await writeJson(K('version.json'), { v: DATA_VERSION });
   await writeJson(S('meta.json'), keep);
   await writeJson(S(`low-${HOME}.json`), regions.get(HOME).dumpLows());
+  const soonIds = Object.keys(soon).map(Number);
+  await writeJson(S('soon.json'), soon);
+  await writeJson(S('gifts.json'), { sign: signOf(gifts, week, soonIds), week: [...week.keys()], soon: soonIds });
+  if (light) return site; // 快取裡的價格沒有重抓，不用存
+  await writeJson(K('version.json'), { v: DATA_VERSION });
   await writeJson(K('base.json'), [...games].map(([id, g]) => ({ id, ...g })));
   await writeJson(K('names.json'), Object.fromEntries(Object.entries(names).map(([k, m]) => [k, Object.fromEntries(m)])));
   if (tagNames) await writeJson(K('tags.json'), tagNames);
   await writeJson(K('free.json'), free);
-  for (const id of detail.keys()) if (!games.has(id) && !freeIds.has(id)) detail.delete(id); // 已經不列的免費遊戲
+  if (newsAt) await writeJson(K('news.json'), newsAt);
+  for (const id of detail.keys()) if (!games.has(id) && !freeIds.has(id) && !soon[id]) detail.delete(id); // 已經不列的免費遊戲
   for (const c of countries) if (regions.get(c.cc).map.size) await writeJson(K(`price-${c.cc}.json`), regions.get(c.cc).dump());
   await fs.mkdir(cacheDir, { recursive: true });
   const fh = await fs.open(K('detail.txt'), 'w');

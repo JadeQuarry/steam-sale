@@ -39,7 +39,8 @@ export function createHttp({
   }
 
   // 回傳 { status, ok, headers, text }；連不上或一直失敗時回傳 status 0
-  async function get(url, { redirect = 'follow', headers = {} } = {}) {
+  // deny＝這個狀態碼對這個網址來說只是「沒有資料」，不是被限速，直接回傳就好
+  async function get(url, { redirect = 'follow', headers = {}, deny = 0 } = {}) {
     const host = new URL(url).host;
     const l = limiterFor(host);
     const st = (stats[host] ||= { ok: 0, fail: 0, retry: 0, blocks: 0, codes: {} });
@@ -61,7 +62,7 @@ export function createHttp({
         });
         const status = res.status;
         st.codes[status] = (st.codes[status] || 0) + 1;
-        if (isBlock(status)) {
+        if (isBlock(status) && status !== deny) {
           // 被限速或被擋：這個網站全部暫停一段時間，之後放慢一半；連續幾次都這樣就不再連它
           st.blocks++;
           l.strikes++;

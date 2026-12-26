@@ -7,7 +7,7 @@
 //   cmp/0…1023            一款遊戲在各地區的價格（點進遊戲或看收藏時才讀其中一個檔）
 //   info/0…1023           一款遊戲的介紹、語言、截圖
 //   mk/0…127、makers      哪家廠商有哪些遊戲（見 makers.mjs）
-//   free                  熱門免費遊戲（照推薦順序排）、限時免費（gift）、免費週末（week）
+//   free                  熱門免費遊戲（照推薦順序排）、限時免費（gift）、快改成付費的（soon）、免費週末（week）、限時送的追加內容（dlc）
 import fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -52,7 +52,7 @@ export function aliasOf(name, en, ja, sc) {
   return out.join('｜');
 }
 
-export async function buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim, free = { list: [] }, week = new Map() }) {
+export async function buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim, free = { list: [] }, week = new Map(), soon = [], dlc = [] }) {
   const SHARDS = lim('SHARDS');
   await fs.rm(outDir, { recursive: true, force: true });
   for (const d of ['on', 'sale', 'search', 'cmp', 'info']) await fs.mkdir(path.join(outDir, d), { recursive: true });
@@ -136,14 +136,17 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
 
   // ── 免費遊戲 ──
   const freeList = free.list.map((g) => ({ ...g, f: g.f | F.FREE }));
-  const freeIds = new Set(freeList.map((g) => g.id));
+  const soonOf = new Map(soon.map((x) => [x.id, x]));
+  // 快改成付費的多半很冷門，不在上面那份熱門清單裡，但一樣要有自己的遊戲頁、搜尋得到
+  const freeAll = [...freeList, ...soon.filter((x) => !freeList.some((g) => g.id === x.id)).map((x) => ({ ...x.g, id: x.id, f: x.g.f | F.FREE }))];
+  const freeIds = new Set(freeAll.map((g) => g.id));
   {
     const homeMap = regions.get(HOME) ? regions.get(HOME).map : new Map();
     const brief = (id) => (({ n, r, q, f, i }) => ({ id, n, r, q, f, i }))(games.get(id));
-    const soon = (a, b) => (a.t || 9e12) - (b.t || 9e12) || b.r - a.r; // 先結束的排前面
+    const early = (a, b) => (a.t || 9e12) - (b.t || 9e12) || b.r - a.r; // 先結束的排前面
     // 限時免費＝臺灣區折到 0 元的；免費週末只列臺灣區有賣的，附上現在的價格
-    const gift = [...homeMap].filter(([id, v]) => v[P] === 0 && v[O] > 0 && onSale(v, nowSec) && games.has(id)).map(([id, v]) => ({ ...brief(id), o: v[O] / 100, t: v[E] })).sort(soon);
-    const trial = [...week].filter(([id]) => homeMap.has(id) && games.has(id)).map(([id, t]) => ({ ...brief(id), s: homeMap.get(id)[onSale(homeMap.get(id), nowSec) ? P : O] / 100, t })).filter((x) => x.s > 0).sort(soon);
+    const gift = [...homeMap].filter(([id, v]) => v[P] === 0 && v[O] > 0 && onSale(v, nowSec) && games.has(id)).map(([id, v]) => ({ ...brief(id), o: v[O] / 100, t: v[E] })).sort(early);
+    const trial = [...week].filter(([id]) => homeMap.has(id) && games.has(id)).map(([id, t]) => ({ ...brief(id), s: homeMap.get(id)[onSale(homeMap.get(id), nowSec) ? P : O] / 100, t })).filter((x) => x.s > 0).sort(early);
     const alias = {};
     freeList.forEach((g, j) => {
       const a = aliasFor(g.id, g);
@@ -153,6 +156,9 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
       id: freeList.map((g) => g.id), n: freeList.map((g) => g.n), e: freeList.map((g) => enOf(g.id, g) || 0), a: alias,
       r: freeList.map((g) => g.r), q: freeList.map((g) => g.q), f: freeList.map((g) => g.f), d: freeList.map((g) => g.d), i: freeList.map((g) => g.i), pl: freeList.map((g) => g.pl),
       gift, week: trial,
+      // w＝哪一天開始收費（沒寫清楚就是空的）、u＝公告的編號
+      soon: freeAll.filter((g) => soonOf.has(g.id)).map(({ id, n, r, q, f, i }) => ({ id, n, r, q, f, i, w: soonOf.get(id).w, u: soonOf.get(id).u })).sort((a, b) => (a.w || '9') < (b.w || '9') ? -1 : (a.w || '9') > (b.w || '9') ? 1 : b.r - a.r),
+      dlc: [...dlc].sort(early),
     };
     await write('free.json', free);
   }
@@ -162,7 +168,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
   const known = [...games.keys()].filter((id) => !freeIds.has(id) && live.some((c) => regions.get(c.cc).map.has(id))).sort(byHot);
   // 免費遊戲都是最熱門的，放在最前面
   const sets = { a: [...freeIds, ...known.filter((id) => isHot(id, games.get(id)))], b: known.filter((id) => !isHot(id, games.get(id))) };
-  const gameOf = new Map(freeList.map((g) => [g.id, g]));
+  const gameOf = new Map(freeAll.map((g) => [g.id, g]));
   for (const id of known) gameOf.set(id, games.get(id));
   for (const [k, ids] of Object.entries(sets)) {
     const gs = ids.map((id) => gameOf.get(id));
@@ -202,6 +208,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     const e = enOf(id, g);
     if (e) row.e = e;
     if (hv && week.has(id)) row.fw = week.get(id); // 免費週末到什麼時候
+    if (soonOf.has(id)) row.sp = [soonOf.get(id).w, soonOf.get(id).u]; // 開發者說哪天要改成付費、公告的編號
     if (g.pl) row.pl = g.pl;
     if (g.lr) row.l = [g.lr, g.lq];
     if (hv) row.w = [hv[LOW] / 100, hv[LD]];
@@ -237,10 +244,10 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
   }
 
   const out = {
-    v: 1, updated: new Date(nowSec * 1000).toISOString(), since: meta.since, histMinDays: lim('HISTORY_MIN_DAYS'), histOk,
+    v: 1, updated: meta.at, built: new Date(nowSec * 1000).toISOString(), since: meta.since, histMinDays: lim('HISTORY_MIN_DAYS'), histOk,
     rates: meta.rates, ratesDate: meta.ratesDate, countries: outCountries, home: HOME, shards: SHARDS, mk: MK,
     hotReviews: lim('HOT_REVIEWS'), on: parts.map((x) => x.length), search: { a: sets.a.length, b: sets.b.length },
-    games: gameOf.size, withInfo, bulk, free: { n: freeList.length, gifts: free.gift.length, weeks: free.week.length, good: lim('FREE_GOOD') }, notes: meta.notes || [],
+    games: gameOf.size, withInfo, bulk, free: { n: freeList.length, gifts: free.gift.length, soon: free.soon.length, weeks: free.week.length, dlc: free.dlc.length, good: lim('FREE_GOOD') }, notes: meta.notes || [],
   };
   await write('meta.json', out);
   return out;
