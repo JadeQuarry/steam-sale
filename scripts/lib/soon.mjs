@@ -12,6 +12,7 @@ const THING = String.raw`(?!\s*(?:only|dlcs?|content|items?|currenc|gems?|coins?
 const GO = String.raw`(?:go(?:es|ing)?|becom(?:e|es|ing)|turn(?:s|ing)?(?: into)?|(?:switch|transition|mov|chang|convert)(?:e|es|ed|ing|s)?\b[^.!?\n]{0,40}?\bto(?: being)?)`;
 const AFTER = String.raw`(?=\s*(?:[.,;:!?)\n]|$|to play\b|on steam\b|after\b|from\b|starting\b|as of\b|once\b|when\b|and\b|game\b|title\b|any\s?more\b))`;
 const PAID = [
+  new RegExp(String.raw`\bmak(?:e|ing)\b[^.!?\n]{0,60}?\s(?:an? |the |fully )*paid(?:[- ]to[- ]play)?\b${THING}`, 'gi'),
   new RegExp(String.raw`\b${GO}\s+(?:an? |the |fully |completely |our )*paid(?:[- ]to[- ]play)?\b${THING}`, 'gi'),
   new RegExp(String.raw`\b(?:no longer (?:be |a )?(?:available for )?|(?:won't|will not) (?:be|stay|remain) )free(?:[- ]to[- ]play)?\b${AFTER}`, 'gi'),
   /(?:改為|轉為|變成|改成|轉成|變為|改为|转为|变成|转成|变为)(?:一款)?(?:付費|收費|買斷|付费|收费|买断)/g,
@@ -107,9 +108,17 @@ export async function findSoon(http, { all, last, nowSec, lim, expired = () => f
   for (const id of known) hits[id] = { ...last.hits[id], g: all.get(id) };
   let ok = 0;
   let fail = 0;
+  let shut = 0; // 連續幾款回 403
   await pool([...known, ...rest.slice(0, lim('NEWS_LOOKUPS'))], 4, async (id) => {
-    if (expired() || fail >= 50) return;
-    const r = await http.getJson(`${URLS.news}?appid=${id}&count=8&maxlength=6000&feeds=steam_community_announcements`);
+    if (expired() || fail >= 50 || shut >= 30) return;
+    const r = await http.getJson(`${URLS.news}?appid=${id}&count=8&maxlength=6000&feeds=steam_community_announcements`, { deny: 403 });
+    // 有些遊戲的公告沒有公開，會回 403；連續很多款都這樣，才是真的不給連
+    if (r.status === 403) {
+      shut++;
+      at[id] = hour;
+      return;
+    }
+    shut = 0;
     const news = r.ok && r.json && r.json.appnews && r.json.appnews.newsitems;
     if (!Array.isArray(news)) return void fail++; // 沒讀到的維持上次的樣子，下次再讀
     ok++;

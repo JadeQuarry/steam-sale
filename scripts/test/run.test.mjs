@@ -545,3 +545,64 @@ test('定時檢查：限時免費有變動才說有；時間沒到、查不到�
   assert.equal(await changed(), false, '連不上就當作沒變');
   assert.equal(await giftsChanged(http, { last: null, now: NOW }), false, '還沒有紀錄');
 });
+
+// ───────── 快改成付費 ─────────
+const say = (title, day = 1, text = '') => [{ title, text, day }];
+
+test('快改成付費的免費遊戲：從公告找出來，有自己的遊戲頁、搜尋得到；冷門的也列，太冷門的不讀', async () => {
+  const w = [...world(), ...FREE.map((x) => ({ ...x })),
+    game(5010, { zh: '小狗快跑', en: 'Pug Runner', free: true, reviews: 29, pct: 93, players: 1, news: say('Pug Runner is going paid on January 12th 2027', 3) }),
+    game(5020, { zh: '沒說哪天', free: true, reviews: 40, pct: 80, players: 1, news: say('Going Paid Soon') }),
+    game(5030, { zh: '沒幾則評論', free: true, reviews: 3, news: say('Going Paid Soon') }),
+    game(5040, { zh: '一般公告', free: true, reviews: 50, news: say('Patch 1.2') })];
+  w.find((g) => g.id === 1030).news = say('We are going paid on January 5', 2); // 熱門免費遊戲也可能要改
+  const { go, read, steam } = await setup(w, { FREE_KEEP: 6 });
+  const { site } = await go();
+  const { soon } = await readGifts(read);
+  assert.deepEqual(soon.map((x) => [x.id, x.n, x.w, x.u]), [[1030, '免費3', '2027-01-05', '103000'], [5010, '小狗快跑', '2027-01-12', '501000'], [5020, '沒說哪天', '', '502000']], '快到的排前面，沒說日期的排後面');
+  assert.equal(site.free.soon, 3);
+  assert.equal((await read('free.json')).id.length, 6, '熱門免費遊戲的清單照舊');
+  const row = (await read(`cmp/${shardOf(5010, 4)}.json`)).G[5010];
+  assert.deepEqual([row.sp, row.p, row.e], [['2027-01-12', '501000'], [], 'Pug Runner']);
+  assert.ok(row.f & F.FREE);
+  assert.equal((await read(`info/${shardOf(5010, 4)}.json`))[5010].s, '小狗快跑的介紹。');
+  const s = await read('search/a.json');
+  assert.equal(s.s[s.id.indexOf(5010)], 0);
+  assert.equal(s.id.filter((id) => id === 1030).length, 1, '不會重複');
+  assert.ok(!steam.log.some((x) => x.kind === 'news' && x.id === 5030));
+});
+
+test('讀公告：一次讀不完就分批，從最久沒讀的開始；找到的每次都重讀；開始收費後就不列', async () => {
+  const w = [...world(), ...Array.from({ length: 6 }, (_, k) => game(5000 + k * 10, { zh: `免${k}`, free: true, reviews: 100 - k, players: 1, news: k === 4 ? say('The game is going paid on January 12') : [] }))];
+  const { go, read, steam } = await setup(w, { NEWS_LOOKUPS: 2 });
+  const asked = () => steam.log.splice(0).filter((x) => x.kind === 'news').map((x) => x.id).sort();
+  const at = (h) => new Date(+NOW + h * 3600000);
+  await go(at(0));
+  assert.deepEqual(asked(), [5000, 5010], '評論多的先讀');
+  await go(at(8));
+  assert.deepEqual(asked(), [5020, 5030]);
+  await go(at(16));
+  assert.deepEqual(asked(), [5040, 5050]);
+  assert.deepEqual((await readGifts(read)).soon.map((x) => x.id), [5040]);
+  await go(at(24));
+  assert.deepEqual(asked(), [5000, 5010, 5040], '找到的那款每次都重讀');
+  steam.noNews = true;
+  await go(at(32));
+  assert.deepEqual((await readGifts(read)).soon.map((x) => x.id), [5040], '公告讀不到時沿用上次的');
+  steam.noNews = false;
+  Object.assign(steam.games.get(5040), { free: false, price: { TW: [69, null] } });
+  const { site } = await go(at(40), { ONLY: 'gifts' });
+  assert.equal(site.free.soon, 0, '開始收費了：只更新限時免費時也會拿掉');
+});
+
+test('定時檢查：快改成付費的開始收費了，算有變動', async () => {
+  const { go, steam, dir } = await setup([...world(), ...FREE, game(5010, { free: true, reviews: 29, players: 1, news: say('Going paid on January 12') })]);
+  await go();
+  const last = JSON.parse(await fs.readFile(path.join(dir, 'state', 'gifts.json'), 'utf8'));
+  assert.deepEqual(last.soon, [5010]);
+  const http = createHttp({ fetchImpl: steam.fetch, sleep: async () => {}, hosts: {}, defaults: { concurrency: 4, gapMs: 0 }, retries: 1 });
+  const changed = () => giftsChanged(http, { last, now: NOW, sleep: async () => {} });
+  assert.equal(await changed(), false);
+  Object.assign(steam.games.get(5010), { free: false, price: { TW: [69, null] } });
+  assert.equal(await changed(), true);
+});

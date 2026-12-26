@@ -1,7 +1,8 @@
 // 從開發者的公告判斷「免費遊戲快要改成付費」。例子照 2026 年 12 月 Steam 上真實公告的寫法，遊戲名稱改過。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readNews, pickSoon } from '../lib/soon.mjs';
+import { readNews, pickSoon, findSoon } from '../lib/soon.mjs';
+import { createHttp } from '../lib/http.mjs';
 
 const at = (d) => Date.parse(d + 'T12:00:00Z') / 1000;
 const read = (title, text = '', date = '2026-12-20') => readNews({ title, contents: text, date: at(date), gid: '9' });
@@ -16,6 +17,7 @@ test('看得懂：標題或內文說要改成付費，並找出日期', () => {
     ['A second chance', 'From December 29 the game will no longer be free. Everyone who has it keeps it.', '2026-12-29'],
     ['Price change', 'On Jan. 12th, 2027 we are transitioning to a paid model.', '2027-01-12'],
     ['Leaving early access', 'The game becomes a paid title on 1/12/2027 or 12/01/2027 depending on where you live. After that it is not free any more.', ''],
+    ["What's next", "I'm tentatively planning to make Cyber Robo a paid game on December 29, 2026. The expected price is $1.99 USD. Everyone who gets the game for free before the switch will keep the full game.", '2026-12-29', '2026-12-22'],
     ['重要公告', '本遊戲將於 1 月 12 日起改為付費販售，在那之前加入收藏庫的玩家可以永久保留。', '2027-01-12'],
     ['关于收费的说明', '游戏将在2027年1月5日转为付费，已领取的玩家不受影响。', '2027-01-05'],
     ['お知らせ', '2027年1月20日より有料化いたします。', '2027-01-20'],
@@ -53,4 +55,25 @@ test('同一款有好幾則公告：看最新說的；後來說不改了就不�
   assert.equal(pickSoon([n('Old', paid('November 1'), '2026-10-20')], now), null, '說好的日子過了很久還是免費，當作沒改');
   assert.equal(pickSoon([n('Recent', paid('December 24'), '2026-12-10')], now).w, '', '剛過日期但還沒收費：照樣列，不寫日期');
   assert.equal(pickSoon([n('Patch', 'Fixed bugs.', '2026-12-22')], now), null);
+});
+
+test('有些遊戲的公告沒有公開（403）：跳過就好，不能當成被限速而停止連線；整個都 403 才停', async () => {
+  const all = new Map(Array.from({ length: 80 }, (_, k) => [k + 1, { n: `免${k}`, r: 100 }]));
+  const go = async (hidden, last = {}) => {
+    let asked = 0;
+    const http = createHttp({ sleep: async () => {}, hosts: {}, defaults: { concurrency: 4, gapMs: 0 }, fetchImpl: async (url) => {
+      const id = Number(new URL(url).searchParams.get('appid'));
+      asked++;
+      if (hidden(id)) return new Response('{}', { status: 403 });
+      return new Response(JSON.stringify({ appnews: { newsitems: id === 80 ? [{ title: 'Going paid on January 5', contents: '', date: at('2026-12-20'), gid: 'x' }] : [] } }));
+    } });
+    const r = await findSoon(http, { all, last, nowSec: at('2026-12-26'), lim: (k) => ({ NEWS_REVIEWS: 10, NEWS_LOOKUPS: 1000 })[k] });
+    return { ...r, asked, stopped: http.tripped('api.steampowered.com') };
+  };
+  const a = await go((id) => id % 5 === 0 && id < 80);
+  assert.deepEqual([Object.keys(a.hits), a.asked, a.stopped], [['80'], 80, false]);
+  assert.equal(Object.keys(a.at).length, 80, '沒有公開公告的也算讀過了，不用一直重試');
+  const b = await go(() => true, { hits: { 80: { w: '2027-01-05', u: 'x', t: 1 } } });
+  assert.deepEqual(Object.keys(b.hits), ['80'], '讀不到時沿用上次的');
+  assert.ok(b.asked < 50 && !b.stopped, `很快就停（${b.asked} 次）`);
 });
