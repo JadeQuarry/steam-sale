@@ -50,6 +50,7 @@ class World {
     this.config = {};
     this.down = new Set();
     this.pc = {};
+    this.free = {}; // SSShop PC 的限時免費：{ gift, soon, week, dlc }
     this.sw = {};
     this.lines = [];
     this.state = {};
@@ -85,6 +86,7 @@ class World {
     if (mk) return json(Object.fromEntries(Object.entries(this.makers[m[1]] || {}).filter(([id]) => makerShard(id, 8) === Number(mk[1])).map(([id, k]) => [id, { m: 'x', k, n: k.map(String) }])));
     if (m[1] === 'steam') {
       if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), home: 'TW', shards: 4, mk: 8, countries: [{ cc: 'HK', div: 100, ok: true }, { cc: 'TW', div: 1, ok: true }] });
+      if (m[2] === 'free.json') return json({ id: [], gift: [], soon: [], week: [], dlc: [], ...this.free });
       const n = Number(m[2].match(/cmp\/(\d+)\.json/)[1]);
       const E = [];
       const G = {};
@@ -412,4 +414,75 @@ test('公開的紀錄和狀態檔裡，看不到位址、裝置代碼、收藏�
   const all = w.lines.join('\n') + JSON.stringify(w.state);
   for (const x of ['SECRETPATH', 'UIDUIDUID', 'RANDOMCODE', '1145350', 'Hades']) assert.ok(!all.includes(x), x);
   assert.ok(w.lines.some((x) => x.includes('SSShop PC') && x.includes('1')), w.lines.join('\n'));
+});
+
+// ───────── 新的限時免費（只有 SSShop PC） ─────────
+const g = (id, n, o) => ({ id, n, r: 500, q: 90, f: 0, ...o });
+
+test('SSShop PC：有新的限時免費遊戲就通知一次；追加內容不通知；任天堂版的裝置不會收到', async () => {
+  const w = new World();
+  const [p, q] = [new Phone('a'), new Phone('b')];
+  w.pc = { 10: { n: '甲', tw: [100] } };
+  w.free = { gift: [g(500, '早就在送的', { o: 300, t: END })] };
+  await w.add('pc_U1', p, [10]);
+  await w.add('sw_U2', q, []);
+  await w.go();
+  assert.deepEqual(p.take().map((x) => x.b), ['收藏的 1 款現在都沒有特價，開始特價時會在這裡通知你。現在有 1 款限時免費，在「免費」頁最上面。']);
+  q.take();
+  w.free = {
+    gift: [g(500, '早就在送的', { o: 300, t: END }), g(501, 'Vampire Night', { o: 488, t: END })],
+    soon: [g(502, 'Pug Runner', { w: '2027-01-12', u: '1' }), g(503, 'Someday', { w: '', u: '2' })],
+    dlc: [{ id: 900, n: '角色包', f: 0, o: 122, t: END, pid: 10, pn: '甲' }],
+  };
+  await w.go(later(1));
+  assert.deepEqual(p.take(), [
+    { t: 'Someday　快改成付費', b: '開發者說快要收費了，現在領了就一直是你的。', u: 'https://jadequarry.github.io/steam-sale/#g/503' },
+    { t: 'Pug Runner　快改成付費', b: '1/12 起要收費，現在領了就一直是你的。', u: 'https://jadequarry.github.io/steam-sale/#g/502' },
+    { t: 'Vampire Night　限時免費', b: '現在領取就是你的（原價 NT$488），1/5 02:00 截止', u: 'https://jadequarry.github.io/steam-sale/#g/501' },
+  ], '能領的最後送，手機上排最上面');
+  assert.deepEqual(q.take(), []);
+  await w.go(later(2));
+  assert.deepEqual(p.take(), [], '同一款不重複');
+  w.free = { week: [g(504, 'Big Shooter', { s: 990, t: S + 4 * DAY })] };
+  await w.go(later(3));
+  assert.deepEqual(p.take(), [{ t: 'Big Shooter　免費週末', b: '可以免費玩到 12/30 09:00，之後要買才能繼續。', u: 'https://jadequarry.github.io/steam-sale/#g/504' }]);
+  w.free = { gift: [g(501, 'Vampire Night', { o: 488, t: END + 40 * DAY })] };
+  await w.go(later(30));
+  assert.equal(p.take().length, 1, '送完之後又送一次，會再通知');
+});
+
+test('限時免費超過三款合成一則，點了直接到限時免費；跟收藏的特價分開講', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  w.pc = { 10: { n: '甲', tw: [100] } };
+  await w.add('pc_U1', p, [10]);
+  await w.go();
+  p.take();
+  w.pc[10].tw = [50, 100, 50, END];
+  w.free = { gift: [g(501, 'A', { o: 100, t: END }), g(502, 'B', { o: 100, t: END })], soon: [g(503, 'C', { w: '', u: '1' })], week: [g(504, 'D', { s: 100, t: END })] };
+  await w.go(later(1));
+  assert.deepEqual(p.take(), [
+    { t: '4 款新的限時免費', b: 'A 限時免費、B 限時免費、C 快改成付費、D 免費週末', u: 'https://jadequarry.github.io/steam-sale/#gift' },
+    { t: '甲　−50%', b: 'NT$50（原價 NT$100），1/5 02:00 截止', u: 'https://jadequarry.github.io/steam-sale/#g/10' },
+  ]);
+});
+
+test('限時免費的通知：成人向、隱藏的、黑名單的不講；冷門或評價不好的「快改成付費」也不吵；收藏的只講一次', async () => {
+  const w = new World();
+  const p = new Phone('a');
+  w.pc = { 10: { n: '收藏的', tw: [100] } };
+  await w.add('pc_U1', p, [10]);
+  await w.go();
+  p.take();
+  w.config = { pcgames: { g: { [`est${(502).toString(36)}`]: { h: 1 }, [`mk_${makerId('壞廠商')}`]: { v: 1 } } } };
+  w.makers = { steam: { [makerId('壞廠商')]: [503] } };
+  w.pc[10].tw = [0, 100, 100, END];
+  w.free = {
+    gift: [g(10, '收藏的', { o: 100, t: END }), g(501, '成人', { o: 100, t: END, f: 64 }), g(502, '隱藏', { o: 100, t: END }), g(503, '黑名單', { o: 100, t: END })],
+    soon: [g(504, '沒人玩', { r: 12, w: '', u: '1' }), g(505, '負評', { q: 40, w: '', u: '1' })],
+  };
+  await w.go(later(1));
+  assert.deepEqual(p.take().map((x) => x.t), ['收藏的　限時免費']);
+  await w.go(later(2));
+  assert.deepEqual(p.take(), []);
 });
