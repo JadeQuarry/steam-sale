@@ -595,6 +595,28 @@ test('讀公告：一次讀不完就分批，從最久沒讀的開始；找到�
   assert.equal(site.free.soon, 0, '開始收費了：只更新限時免費時也會拿掉');
 });
 
+test('快改成付費：只寫在商店頁介紹裡的也找得到；推出超過一年的介紹不信；介紹查不到時沿用上次的', async () => {
+  const rel = NOW / 1000 - 30 * 86400;
+  const about = '[p]Dino is free during Early Access and will become a paid game later.[/p][p]If you add it to your library while it is free, you keep it.[/p]';
+  const { go, read, steam } = await setup([...world(), ...FREE,
+    game(5010, { zh: '恐龍', free: true, reviews: 34, pct: 97, players: 1, rel, about }),
+    game(5020, { zh: '老遊戲', free: true, reviews: 87, players: 1, about }),
+    game(5030, { zh: '兩邊都寫', free: true, reviews: 50, players: 1, rel, about, news: say('Going paid on January 12') }),
+    game(5040, { zh: '一直免費', free: true, reviews: 50, players: 1, rel, about: 'A free game about a full moon.' })]);
+  const at = (h) => new Date(+NOW + h * 3600000);
+  const soon = async () => (await readGifts(read)).soon.map((x) => [x.id, x.w, x.u]);
+  const both = [[5030, '2027-01-12', '503000'], [5010, '', '']];
+  await go(at(0));
+  assert.deepEqual(await soon(), both, '公告有寫的以公告為準；只寫在介紹裡的沒有公告編號');
+  steam.noAbout = true;
+  await go(at(8));
+  assert.deepEqual(await soon(), both);
+  steam.noAbout = false;
+  steam.games.get(5010).about = 'We changed our mind.';
+  await go(at(16));
+  assert.deepEqual(await soon(), both.slice(0, 1), '介紹改掉了就不列');
+});
+
 test('定時檢查：快改成付費的開始收費了，算有變動', async () => {
   const { go, steam, dir } = await setup([...world(), ...FREE, game(5010, { free: true, reviews: 29, players: 1, news: say('Going paid on January 12') })]);
   await go();

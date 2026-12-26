@@ -56,7 +56,7 @@ const PC = {
     const day = (w) => `${Number(w.slice(5, 7))}/${Number(w.slice(8, 10))}`;
     return [
       ...(free.gift || []).filter((g) => live(g.t)).map((g) => ({ g, kind: '限時免費', text: `現在領取就是你的（原價 ${money(g.o)}）${until(g.t)}`, end: g.t })),
-      ...(free.soon || []).filter((g) => g.r >= SOON.r && g.q >= SOON.q).map((g) => ({ g, kind: '快改成付費', text: `${g.w ? `${day(g.w)} 起要收費` : '開發者說快要收費了'}，現在領了就一直是你的。`, end: 0 })),
+      ...(free.soon || []).filter((g) => g.r >= SOON.r && g.q >= SOON.q).map((g) => ({ g, kind: '快改成付費', text: `${g.w ? `${day(g.w)} 起要收費` : '開發者說之後會收費'}，現在領了就一直是你的。`, end: 0 })),
       ...(free.week || []).filter((g) => live(g.t)).map((g) => ({ g, kind: '免費週末', text: `可以免費玩到 ${clock(g.t)}，之後要買才能繼續。`, end: g.t })),
     ].filter((x) => ok(x.g)).map(({ g, kind, text, end }) => ({ m: `${kind}:${g.id}`, id: g.id, name: g.n, kind, text, end, link: `#g/${g.id}` }));
   },

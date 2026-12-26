@@ -630,7 +630,7 @@
       const part = (title, text, cards) => (cards.length ? [h('h2', null, title), h('p', null, text), h('ul', { class: 'list' }, cards)] : []);
       freeDom.gifts.replaceChildren(...(n ? [
         ...part('領了就是你的', '平常要錢，現在 0 元。截止前到 Steam 領取，之後就一直是你的。', gift.map((g) => card({ ...g, s: 0, c: 100 }, country(S.meta.home)))),
-        ...part('快改成付費', '現在免費，開發者公告說之後要收費。先加進 Steam 收藏庫，收費之後還是你的。', soon.map((g) => listCard(g, [h('span', { class: 'nt', text: '免費' }), h('span', { class: 'local', text: g.w ? `${paidDay(g.w)} 起收費` : '快要收費' })]))),
+        ...part('快改成付費', '現在免費，開發者說之後會收費。先加進 Steam 收藏庫，收費之後還是你的。', soon.map((g) => listCard(g, [h('span', { class: 'nt', text: '免費' }), h('span', { class: 'local', text: g.w ? `${paidDay(g.w)} 起收費` : '之後會收費' })]))),
         ...part('免費週末', '這幾天可以免費玩，時間到了要買才能繼續。', week.map((g) => listCard(g, [h('span', { class: 'nt', text: '免費玩' }), h('span', { class: 'local', text: `現價 NT$${nt(g.s)}` })], null, whenTag(g.t)))),
         ...part('限時送的追加內容', '平常要錢的角色包、擴充包，現在 0 元，領了就是你的。要先有那款遊戲才用得到。', dlc.map(dlcCard)),
       ] : [h('div', { class: 'state' }, h('b', null, '現在沒有限時免費的遊戲'), '平常要錢、暫時免費的遊戲會放在這裡。有新的時候，底下的「免費」會出現紅點。')]));
@@ -750,7 +750,7 @@
         extLink(steamUrl(id), 'btn-buy', '到 Steam 看 ↗'))
       : h('div', { class: 'gbuy' },
         entry.f & F.FREE ? h('div', null, h('span', { class: 'gbuy-label', text: '臺灣' }), bigPrice(0, true), entry.pl ? h('span', { class: 'when', text: manyOf(entry.pl, '人在玩') }) : null,
-          entry.sp && stillFree(entry.sp[0]) ? h('span', { class: 'gbuy-trial', text: `${entry.sp[0] ? `${paidDay(entry.sp[0])} 起收費` : '快要收費了'}，先領就是你的` }) : null)
+          entry.sp && stillFree(entry.sp[0]) ? h('span', { class: 'gbuy-trial', text: `${entry.sp[0] ? `${paidDay(entry.sp[0])} 起收費` : '之後會收費'}，先領就是你的` }) : null)
           : h('div', null, h('span', { class: 'gbuy-label', text: '臺灣沒有販售' })),
         extLink(steamUrl(id), 'btn-buy', '到 Steam 看 ↗'));
     const panel = h('div', { class: 'gpanel', role: 'tabpanel', id: 'gpanel', tabindex: '0' });
@@ -826,10 +826,11 @@
   // 免費遊戲沒有價格好比，改成說明要不要另外花錢、有多少人在玩
   function freePanel(g) {
     const t = Date.parse(S.meta.updated);
-    const [when, news] = g.entry.sp && stillFree(g.entry.sp[0]) ? g.entry.sp : [];
+    const [when, news] = g.entry.sp || [];
+    const soon = g.entry.sp && stillFree(when);
     return h('section', { class: 'lowbox free' },
-      news ? h('p', null, h('b', null, '快改成付費'), `，開發者公告${when ? `說 ${paidDay(when)} 起` : '說之後'}要收費。現在到 Steam 加進收藏庫，收費之後還是你的。`) : null,
-      news ? h('p', { class: 'links' }, extLink(newsUrl(news), 'more-link', '看開發者的公告 ↗')) : null,
+      soon ? h('p', null, h('b', null, '快改成付費'), `，開發者${news ? '公告' : '在商店頁'}說${when ? ` ${paidDay(when)} 起要` : '之後會'}收費。現在到 Steam 加進收藏庫，收費之後還是你的。`) : null,
+      soon && news ? h('p', { class: 'links' }, extLink(newsUrl(news), 'more-link', '看開發者的公告 ↗')) : null,
       h('p', null, h('b', null, '免費遊玩'), g.entry.f & F.IAP ? '，不用買就能玩。有遊戲內購買，有些東西要另外花錢。' : '，不用買就能玩。Steam 上沒有標示遊戲內購買。'),
       g.entry.pl ? h('p', null, h('b', null, int(g.entry.pl)), ' 人在玩', h('span', { class: 'muted', text: `（${md(t)} ${clock(t)} 更新時）` })) : null, // 查不到人數就不寫
       h('p', { class: 'links' }, extLink(`https://steamdb.info/app/${g.id}/charts/`, 'more-link', 'SteamDB 看人數變化 ↗')));
@@ -1652,7 +1653,7 @@
           h('li', null, '價格是遊戲本身單買的價格。有時買組合包更便宜，可以到 Steam 商店頁往下找。'),
           h('li', null, '只收錄遊戲本體，沒有軟體；追加內容只在限時免費時列出來。' + (m.free ? `免費遊戲只收最熱門的 ${m.free.n} 款。` : '')),
           m.free ? h('li', null, '免費遊戲的在線人數是更新當下查的，不是即時的。') : null,
-          m.free ? h('li', null, '「快改成付費」是從開發者的公告自動找的，日期以公告為準，偶爾會漏掉或判斷錯。') : null,
+          m.free ? h('li', null, '「快改成付費」是從開發者的公告和商店頁介紹自動找的，日期以他們說的為準，偶爾會漏掉或判斷錯。') : null,
           h('li', null, '價格一天更新三次，大約在凌晨 2 點、早上 10 點、傍晚 6 點過後，有時會晚一兩個小時。剛開始的特價，要等下一次更新才看得到。限時免費會另外多查幾次，有變動就先更新。')))));
   }
 

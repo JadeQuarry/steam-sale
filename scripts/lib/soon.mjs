@@ -1,11 +1,13 @@
-// 快改成付費的免費遊戲：開發者通常會先在 Steam 公告說哪一天開始收費，在那之前領的人可以一直保留。
-// Steam 沒有欄位可以查，只能讀公告來判斷。寧可漏掉，也不要把一直免費的遊戲說成要收費，所以規則訂得很嚴。
-import { URLS } from './config.mjs';
+// 快改成付費的免費遊戲：開發者通常會先在 Steam 公告（或商店頁的介紹）說哪一天開始收費，在那之前領的人可以一直保留。
+// Steam 沒有欄位可以查，只能讀文字來判斷。寧可漏掉，也不要把一直免費的遊戲說成要收費，所以規則訂得很嚴。
+import { HOME, URLS } from './config.mjs';
 import { pool } from './http.mjs';
+import { getItems } from './steam.mjs';
 
 const DAY = 86400;
 const KEEP_DAYS = 120; // 只看幾天內的公告
 const LATE_DAYS = 14; // 說好的日子過了幾天還是免費，就當作沒有要改
+const YOUNG_DAYS = 365; // 介紹沒有日期，很久以前寫的不可信，所以只看幾天內推出的遊戲
 
 // ───────── 從一則公告判斷 ─────────
 const THING = String.raw`(?!\s*(?:only|dlcs?|content|items?|currenc|gems?|coins?|cosmetic|battle|season|event|pass|expansions?|mounts?|skins?|subscri|membership|access|add-?ons?|features?|users?|players?|packs?|bundles?|shop|services?|lodg|work|jobs?\b|leave\b|ads?\b|in (?:full|advance)|off\b|out\b|back\b|by\b))`;
@@ -14,7 +16,7 @@ const AFTER = String.raw`(?=\s*(?:[.,;:!?)\n]|$|to play\b|on steam\b|after\b|fro
 const PAID = [
   // make it a paid game、turn it into a paid game、make the game paid
   /\b(?:mak(?:e|ing) (?:[^.,;:!?\n]{1,40}? )?|turn(?:s|ing)? [^.,;:!?\n]{1,40}? into )an? (?:fully )?paid (?:game|title|app|release|product|experience|model)\b/gi, new RegExp(String.raw`\bmak(?:e|ing) (?:it|(?:the|this|our) game) (?:fully )?paid\b${THING}`, 'gi'),
-  new RegExp(String.raw`\b${GO}\s+(?:an? |the |fully |completely |our )*paid(?:[- ]to[- ]play)?\b${THING}`, 'gi'),
+  new RegExp(String.raw`\b${GO}\s+(?:an? |the |its |our |fully |completely |original |previous )*(?:paid(?:[- ]to[- ]play)?|(?:pay|buy)[- ]to[- ]play)\b${THING}`, 'gi'),
   new RegExp(String.raw`\b(?:no longer (?:be |a )?(?:available for )?|(?:won't|will not) (?:be|stay|remain) |stop(?:s|ping)? being )free(?:[- ]to[- ]play)?\b${AFTER}`, 'gi'),
   /(?:改為|轉為|變成|改成|轉成|變為|改为|转为|变成|转成|变为)(?:一款)?(?:付費|收費|買斷|付费|收费|买断)/g,
   /(?:[將将會会起]|即將|即将)(?:開始|开始|正式)?(?:收費|收费)|不再免費|不再免费/g,
@@ -97,6 +99,7 @@ export function pickSoon(news, nowSec) {
 // ───────── 讀公告 ─────────
 // 免費遊戲有兩萬多款，公告只能一款一款讀，所以每次更新讀一部分，從最久沒讀的開始；已經找到的每次都重讀。
 // all＝現在的免費遊戲（編號 → 基本資料）；last＝{ at: 編號 → 上次讀的時間, hits: 找到的 }。回傳新的 { at, hits }
+// hits＝編號 → { w: 哪一天, u: 公告編號（只寫在介紹裡的是空的）, t: 公告時間, g: 基本資料 }
 export async function findSoon(http, { all, last, nowSec, lim, expired = () => false, log = () => {} }) {
   const hour = Math.floor(nowSec / 3600);
   const before = last.at || {};
@@ -128,6 +131,18 @@ export async function findSoon(http, { all, last, nowSec, lim, expired = () => f
     if (x) hits[id] = { ...x, g: all.get(id) };
     else delete hits[id];
   });
+  // 有些開發者只寫在商店頁的介紹裡。一次能查 100 款，所以每次都全部看；公告有寫的以公告為準
+  const young = [...all].filter(([id, g]) => g.r >= lim('NEWS_REVIEWS') && g.d > nowSec / 86400 - YOUNG_DAYS && !hits[id]).map(([id]) => id);
+  const looked = new Set();
+  await getItems(http, {
+    cc: HOME, lang: 'english', ids: young, data: { include_full_description: true }, expired,
+    onItem: (it) => {
+      looked.add(it.appid);
+      const r = readNews({ title: '', contents: it.full_description_bbcode, date: nowSec, gid: '' });
+      if (r) hits[it.appid] = { ...r, t: nowSec, g: all.get(it.appid) };
+    },
+  });
+  for (const id of known) if (!hits[id] && !last.hits[id].u && !looked.has(id)) hits[id] = { ...last.hits[id], g: all.get(id) }; // 這次沒查到介紹的，沿用上次的
   const found = Object.values(hits);
   log(`  讀了 ${ok} 款的公告${fail ? `（${fail} 款沒讀到）` : ''}，還有 ${rest.filter((id) => !at[id]).length} 款沒讀過；快改成付費的 ${found.length} 款${found.length ? '：' : ''}${found.map((x) => `${x.g.n}（${x.w || '沒寫日期'}）`).join('、')}`);
   return { at, hits };
