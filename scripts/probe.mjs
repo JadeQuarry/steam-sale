@@ -1,57 +1,29 @@
-#!/usr/bin/env node
-// 檢查每個資料來源連不連得上，並確認各地區的幣別跟設定檔寫的一樣。不會改動任何資料。
-// 用法：node scripts/probe.mjs
-import { COUNTRIES, HOME, HOST_LIMITS, USER_AGENT, limit } from './lib/config.mjs';
+// 臨時調查用（只讀 Steam 公開資料，不改網站）：限時免費漏掉了哪些、有沒有辦法自動找到
 import { createHttp } from './lib/http.mjs';
-import { getRates } from './lib/rates.mjs';
-import { queryUrl, itemsUrl, parsePrice, parseSingle, getTagNames, getPlayers, DATA_PRICE, DATA_OPTIONS, DATA_FULL } from './lib/steam.mjs';
-import { fetchFree } from './lib/free.mjs';
-
-const http = createHttp({ userAgent: USER_AGENT, hosts: structuredClone(HOST_LIMITS), timeoutMs: 60000, retries: 1, log: (m) => console.log('  · ' + m) });
-let bad = 0;
-const line = (ok, name, text) => {
-  if (!ok) bad++;
-  console.log(`${ok ? 'OK' : 'NG'}  ${name}：${text}`);
-};
-for (const c of COUNTRIES) {
-  const t = Date.now();
-  const r = await http.getJson(queryUrl({ cc: c.cc, lang: c.lang, count: 3, sort: 12, discounted: true, data: DATA_PRICE }));
-  const res = r.json && r.json.response;
-  const it = res && (res.store_items || []).find((x) => parsePrice(x));
-  const price = it && parsePrice(it);
-  line(!!price && c.sign.test(price.text), `${c.name} ${c.cc}`, price ? `特價 ${res.metadata.total_matching_records} 款，例如「${it.name}」${price.text}（−${price.c}%）${c.sign.test(price.text) ? '' : '← 幣別不符'}　${Date.now() - t}ms` : `HTTP ${r.status} ${r.error || ''}`);
-}
-{
-  const t = Date.now();
-  const r = await http.get(queryUrl({ cc: HOME, lang: 'tchinese', count: 1000, data: DATA_FULL }));
-  line(r.ok, '一次 1000 款含詳細資料', `HTTP ${r.status}，${(r.text.length / 1e6).toFixed(1)}M 字，${Date.now() - t}ms`);
-  const ids = (((r.ok && JSON.parse(r.text).response.store_items) || []).map((x) => x.appid)).slice(0, 100);
-  const g = await http.getJson(itemsUrl({ cc: HOME, lang: 'tchinese', ids, data: DATA_PRICE }));
-  line(g.ok && g.json.response.store_items.length === ids.length, '指定編號查 100 款', `HTTP ${g.status}，回 ${g.ok ? g.json.response.store_items.length : 0} 款`);
-  // 垂死之光 2 常有比單買便宜的組合包，拿來確認「單買價」取得到
-  const o = await http.getJson(itemsUrl({ cc: HOME, lang: 'tchinese', ids: [534380], data: DATA_OPTIONS }));
-  const x = o.ok && o.json.response.store_items[0];
-  line(!!(x && (x.purchase_options || []).length && parseSingle(x)), '每一種買法', x ? `「${x.name}」單買 ${(parseSingle(x) || {}).text}，共 ${(x.purchase_options || []).length} 種買法` : `HTTP ${o.status}`);
-}
-{
-  const r = await http.getJson(queryUrl({ cc: HOME, lang: 'tchinese', count: 1, sort: 12, free: true, data: DATA_PRICE }));
-  const res = r.json && r.json.response;
-  const it = res && (res.store_items || [])[0];
-  const n = it && (await getPlayers(http, [it.appid])).get(it.appid);
-  line(n > 0, '免費遊戲與在線人數', it ? `共 ${res.metadata.total_matching_records} 款，例如「${it.name}」現在 ${n} 人在玩` : `HTTP ${r.status} ${r.error || ''}`);
-  // 手動選 probe 時，把實際會選出來的名單印出來看（例行更新不做，查在線人數要花一兩分鐘）
-  if (process.env.MODE === 'probe') {
-    const t = Date.now();
-    const f = await fetchFree(http, { lim: limit, expired: () => false, log: (m) => console.log(m) });
-    line(!!f && f.list.length > 100, '挑選熱門免費遊戲', f ? `${Math.round((Date.now() - t) / 1000)} 秒` : '抓不到');
-    if (f) {
-      f.list.forEach((g, k) => console.log(`${String(k + 1).padStart(3)}  ${String(g.pl).padStart(8)} 人  ${String(g.r).padStart(8)} 則 ${String(g.q).padStart(3)}%  ${g.id}  ${g.n}`));
-      for (const x of f.sold) console.log(`歸在免費、其實有標價：${x.id}  ${x.g.n}  ${x.g.r} 則 ${x.g.q}%`);
-    }
+import { HOST_LIMITS, USER_AGENT } from './lib/config.mjs';
+const http = createHttp({ userAgent: USER_AGENT, hosts: { ...structuredClone(HOST_LIMITS), 'steamcommunity.com': { concurrency: 1, gapMs: 1500 } }, timeoutMs: 60000, log: (m) => console.log('  · ' + m) });
+const t = (s) => (s ? new Date(s * 1000).toISOString().slice(0, 16) : '-');
+const Q = (query, data, lang = 'tchinese') => `https://api.steampowered.com/IStoreQueryService/Query/v1/?input_json=${encodeURIComponent(JSON.stringify({ query, context: { language: lang, country_code: 'TW' }, data_request: data }))}`;
+const I = (ids, data) => `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify({ ids: ids.map((appid) => ({ appid })), context: { language: 'tchinese', country_code: 'TW' }, data_request: data }))}`;
+const D = { include_all_purchase_options: true, include_reviews: true, include_release: true, include_basic_info: true, include_assets: true };
+const short = (it) => { const b = it.best_purchase_option || {}; return `${it.appid} type=${it.type} ${it.name}｜is_free=${!!it.is_free}｜價 ${b.formatted_final_price || '-'} 原 ${b.formatted_original_price || '-'} −${b.discount_pct || 0}%｜送=${!!b.is_free_to_keep} 到 ${t(b.free_to_keep_ends)}｜折扣到 ${(b.active_discounts || []).map((d) => t(d.discount_end_date)).join(',')}｜本體 ${JSON.stringify(it.related_items || {})}｜評論 ${it.reviews?.summary_filtered?.review_count || 0}`; };
+for (const [label, types] of [['遊戲', { include_games: true }], ['追加內容', { include_dlc: true }], ['軟體', { include_software: true }], ['音樂', { include_music: true }], ['組合', { include_bundles: true, include_packages: true }]]) {
+  for (const pf of [{ exclude_free_items: true, min_discount_percent: 100 }, { min_discount_percent: 100 }]) {
+    const r = await http.getJson(Q({ start: 0, count: 100, sort: 12, filters: { released_only: true, type_filters: types, price_filters: pf } }, D));
+    const x = r.json?.response;
+    console.log(`\n【打 100% 折扣的${label}】${JSON.stringify(pf)} HTTP ${r.status}　共 ${x?.metadata?.total_matching_records ?? '?'} 款`);
+    for (const it of (x?.store_items || []).slice(0, 40)) console.log('  ' + short(it));
   }
 }
-const tags = await getTagNames(http);
-line(!!tags, '標籤中文名稱', tags ? `${Object.keys(tags).length} 個` : '抓不到');
-const rates = await getRates(http, [...new Set(COUNTRIES.map((c) => c.cur))]);
-line(!!rates, '匯率', rates ? `${rates.source} ${rates.date}　${Object.entries(rates.rates).slice(0, 5).map(([k, v]) => `${k}=${v}`).join(' ')}` : '抓不到');
-console.log(bad ? `有 ${bad} 項異常` : '全部正常');
+console.log('\n【指定的追加內容】');
+{ const r = await http.getJson(I([5557680, 4680240, 222621, 3751810], D)); for (const it of r.json?.response?.store_items || []) console.log('  ' + short(it)); const it = (r.json?.response?.store_items || []).find((x) => x.appid === 4680240); console.log(JSON.stringify(it).slice(0, 2500)); }
+console.log('\n【快改成付費的】');
+const find = async (term) => { const r = await http.getJson(`https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(term)}&l=tchinese&cc=TW`); return (r.json?.items || []).slice(0, 2).map((x) => [x.id, x.name, JSON.stringify(x.price || null)]); };
+const ids = [3751810];
+for (const n of ['I Missed the Apocalypse', 'Animal Adventure: Rumble', 'Farmer Pug Dash', 'Escape Initiative', 'Ruins To Fortress', 'The Gloaming Hand']) { const f = await find(n); console.log('  找', n, '→', f.map((x) => x.join(' ')).join('；')); if (f[0]) ids.push(f[0][0]); }
+{ const r = await http.getJson(I(ids, D)); for (const it of r.json?.response?.store_items || []) { console.log('  ' + short(it)); console.log('      簡介：', (it.basic_info?.short_description || '').slice(0, 220)); } const c = (r.json?.response?.store_items || []).find((x) => x.appid === 3751810); if (c) { delete c.assets; console.log('  CyberArena 全部欄位：', JSON.stringify(c).slice(0, 2500)); } }
+for (const id of ids) {
+  const r = await http.getJson(`https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=${id}&count=6&maxlength=420`);
+  console.log(`  公告 ${id} HTTP ${r.status}`);
+  for (const n of r.json?.appnews?.newsitems || []) console.log(`     ${t(n.date)} [${n.feedname}] ${n.title}｜${String(n.contents).replace(/\s+/g, ' ').slice(0, 300)}`);
+}
