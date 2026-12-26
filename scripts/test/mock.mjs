@@ -13,14 +13,14 @@ const H = (n) => (n.toString(16).padStart(8, '0') + 'ab12cd34ef56ab78cd90ef12ab3
 // 一款假遊戲。price：{ 地區: [原價, 特價或 null, 截止秒數] }（都是一般金額，不是放大 100 倍的）
 // pack：同樣的寫法，代表有個更便宜的組合包，Steam 會把它當成「最划算的買法」
 // free：免費遊戲；players：現在幾個人在玩；lost：免費查詢會漏掉它；type：0 遊戲、1 試玩版；parent：追加內容的本體編號
-// news：開發者的公告 [{ title, text, day: 幾天前 }]
+// news：開發者的公告 [{ title, text, day: 幾天前 }]；about：商店頁的長篇介紹；rel：推出的時間（秒）
 // keep：限時免費送到什麼時候；odd：明明要錢，Steam 卻歸在免費遊戲裡；week：免費週末 [開始, 結束]
 export function game(id, o = {}) {
   return {
     id, zh: o.zh || `遊戲${id}`, en: o.en || `Game ${id}`, ja: o.ja || o.en || `Game ${id}`, sc: o.sc || o.en || `Game ${id}`,
     reviews: o.reviews ?? 500, pct: o.pct ?? 90, zhReviews: o.zhReviews ?? 20, zhPct: o.zhPct ?? 80,
     langs: o.langs || [0, 7], audio: o.audio || [0], tags: o.tags || [19, 21], desc: o.desc || [], cats: o.cats || [2, 28], deck: o.deck ?? 3, hidden: !!o.hidden,
-    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000, free: !!o.free, players: o.players, keep: o.keep || 0, odd: !!o.odd, week: o.week, lost: !!o.lost, type: o.parent ? 4 : o.type || 0, parent: o.parent, news: o.news || [], pub: o.pub, dev: o.dev,
+    price: o.price || {}, pack: o.pack || {}, rel: o.rel || 1700000000, free: !!o.free, players: o.players, keep: o.keep || 0, odd: !!o.odd, week: o.week, lost: !!o.lost, type: o.parent ? 4 : o.type || 0, parent: o.parent, news: o.news || [], about: o.about || '', pub: o.pub, dev: o.dev,
   };
 }
 
@@ -35,6 +35,7 @@ export class MockSteam {
     this.noFree = false; // 假裝查不到免費遊戲
     this.noPlayers = false; // 假裝查不到在線人數
     this.noNews = false; // 假裝查不到公告
+    this.noAbout = false; // 假裝查不到長篇介紹
     this.now = Date.parse('2026-12-25T06:00:00Z'); // 公告的日期從這一天往回算
     this.rates = true;
     this.fetch = this.fetch.bind(this);
@@ -74,6 +75,7 @@ export class MockSteam {
       it.release = { steam_release_date: g.rel };
       it.assets = { asset_url_format: `steam/apps/${g.id}/\${FILENAME}?t=1`, small_capsule: g.id % 20 ? `${H(g.id)}/capsule_231x87_tchinese.jpg` : 'capsule_231x87.jpg', header: `${H(g.id + 1)}/header_alt_assets_3.jpg` };
     }
+    if (data.include_full_description) it.full_description_bbcode = g.about;
     if (data.include_basic_info) {
       it.basic_info = { short_description: `${g.zh}的介紹。`, publishers: [{ name: g.pub || '發行商' }], developers: [{ name: g.dev || '開發商' }] };
       it.screenshots = { all_ages_screenshots: [2, 1].map((k) => ({ filename: `steam/apps/${g.id}/${H(k)}/ss_${H(k)}.jpg?t=1`, ordinal: k })), mature_content_screenshots: [{ filename: 'x', ordinal: 3 }] };
@@ -113,7 +115,7 @@ export class MockSteam {
     if (onlyFree && this.noFree) return new Response('no', { status: 404 });
     if (this.down.has(cc)) return new Response('no', { status: 404 });
     if (u.pathname.includes('GetItems')) {
-      if (this.noItems) return new Response('no', { status: 404 });
+      if (this.noItems || (this.noAbout && q.data_request.include_full_description)) return new Response('no', { status: 404 });
       return json({ response: { store_items: q.ids.map(({ appid }) => (this.games.get(appid) ? this.item(this.games.get(appid), q.context, q.data_request) : { appid, id: appid, success: 8 })).filter((x) => x.success === 1) } });
     }
     // 折扣門檻填 99 會連送的一起列出來；填 100 等於沒填（照 2026-12-26 的真實回應）

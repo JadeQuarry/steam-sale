@@ -436,7 +436,7 @@ test('SSShop PC：有新的限時免費遊戲就通知一次；追加內容不�
   };
   await w.go(later(1));
   assert.deepEqual(p.take(), [
-    { t: 'Someday　快改成付費', b: '開發者說快要收費了，現在領了就一直是你的。', u: 'https://jadequarry.github.io/steam-sale/#g/503' },
+    { t: 'Someday　快改成付費', b: '開發者說之後會收費，現在領了就一直是你的。', u: 'https://jadequarry.github.io/steam-sale/#g/503' },
     { t: 'Pug Runner　快改成付費', b: '1/12 起要收費，現在領了就一直是你的。', u: 'https://jadequarry.github.io/steam-sale/#g/502' },
     { t: 'Vampire Night　限時免費', b: '現在領取就是你的（原價 NT$488），1/5 02:00 截止', u: 'https://jadequarry.github.io/steam-sale/#g/501' },
   ], '能領的最後送，手機上排最上面');
