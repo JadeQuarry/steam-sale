@@ -14,7 +14,7 @@ const AFTER = String.raw`(?=\s*(?:[.,;:!?)\n]|$|to play\b|on steam\b|after\b|fro
 const PAID = [
   // make it a paid game、turn it into a paid game、make the game paid
   /\b(?:mak(?:e|ing) (?:[^.,;:!?\n]{1,40}? )?|turn(?:s|ing)? [^.,;:!?\n]{1,40}? into )an? (?:fully )?paid (?:game|title|app|release|product|experience|model)\b/gi, new RegExp(String.raw`\bmak(?:e|ing) (?:it|(?:the|this|our) game) (?:fully )?paid\b${THING}`, 'gi'),
-  new RegExp(String.raw`\b${GO}\s+(?:an? |the |fully |completely |our )*paid(?:[- ]to[- ]play)?\b${THING}`, 'gi'),
+  new RegExp(String.raw`\b${GO}\s+(?:an? |the |its |our |fully |completely |original |previous )*(?:paid(?:[- ]to[- ]play)?|(?:pay|buy)[- ]to[- ]play)\b${THING}`, 'gi'),
   new RegExp(String.raw`\b(?:no longer (?:be |a )?(?:available for )?|(?:won't|will not) (?:be|stay|remain) |stop(?:s|ping)? being )free(?:[- ]to[- ]play)?\b${AFTER}`, 'gi'),
   /(?:改為|轉為|變成|改成|轉成|變為|改为|转为|变成|转成|变为)(?:一款)?(?:付費|收費|買斷|付费|收费|买断)/g,
   /(?:[將将會会起]|即將|即将)(?:開始|开始|正式)?(?:收費|收费)|不再免費|不再免费/g,
