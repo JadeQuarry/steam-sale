@@ -1,33 +1,65 @@
 name: 定時檢查
+run-name: ${{ inputs.relay && '接力檢查' || '定時檢查' }}
 
-# 整天每半小時看一次要不要更新，輪到了就請「更新特價資料」去做。怎麼判斷寫在 scripts/ci/clock.sh。
+# 每半小時看一次要不要更新，輪到了就請「更新特價資料」去做。怎麼判斷寫在 scripts/ci/clock.sh。
 # 還沒輪到的時候，另外看一下 Steam 的限時免費有沒有變動，有的話只更新那一部分。
+# 半小時不是靠 GitHub 的排程（常常晚到好幾個小時），是每次檢查時預約下一次，一棒接一棒，寫在 scripts/ci/relay.sh。
 on:
-  schedule:
-    - cron: '19,49 * * * *'
   workflow_dispatch:
+    inputs:
+      relay:
+        description: '接力用的記號，手動執行時留空'
+        type: string
+        default: ''
+  schedule: # 備用：接力斷掉時，由它重新接上
+    - cron: '19,49 * * * *'
 
 permissions:
   contents: read
-  actions: write # 請「更新特價資料」開始跑
-
-concurrency:
-  group: clock
-  cancel-in-progress: false
+  actions: write # 請「更新特價資料」「收藏特價通知」和下一次檢查開始跑
 
 jobs:
+  # 接力的那一棒先在這裡等。等多久是在 GitHub 專案的 Settings → Environments → wait-30-min 設定的
+  wait:
+    if: inputs.relay != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: wait-30-min
+      deployment: false
+    steps:
+      - run: echo '時間到了'
+
   clock:
+    needs: wait
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: clock
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
+      # 先預約下一次再檢查，這樣就算這次的檢查出錯，也不會斷掉
+      - name: 預約下一次檢查
+        run: bash scripts/ci/relay.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY: ${{ inputs.relay }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           package-manager-cache: false
-      - run: bash scripts/ci/clock.sh
+      - name: 看要不要更新
+        run: bash scripts/ci/clock.sh
         env:
           GH_TOKEN: ${{ github.token }}
           # 一天三次的起點（臺灣時間）。Steam 的特價在凌晨 2 點換檔（夏令時間為 1 點），第一次排在換檔之後
           SLOTS: '02:05 10:00 18:00'
           LIGHT_CMD: node scripts/gifts.mjs
+      # 由程式叫起來的更新，做完不會自己叫起通知（GitHub 的規定），所以每次檢查都順便叫一次；半夜它會自己跳過
+      - name: 看要不要發通知
+        if: ${{ !cancelled() }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/notify.yml/dispatches" -f ref=main -f 'inputs[mode]=auto'
+        env:
+          GH_TOKEN: ${{ github.token }}

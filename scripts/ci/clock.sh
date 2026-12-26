@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 由 .github/workflows/clock.yml 呼叫：看現在要不要更新，要的話就請「更新特價資料」去做。
-# 一天更新三次，SLOTS 是每一次的起點（臺灣時間）。GitHub 的排程常常晚到好幾個小時，偶爾還會漏掉，
-# 所以整天每半小時就來看一次：這個時段還沒更新過，先到的那一次就更新；更新過了就直接結束。
+# 一天更新三次，SLOTS 是每一次的起點（臺灣時間）。每半小時來看一次（怎麼準時來，寫在 relay.sh）：
+# 這個時段還沒更新過，先到的那一次就更新；更新過了就直接結束。所以晚到或漏掉一次，下一次都補得回來。
 # SSShop 和 SSShop PC 用的是同一份檔案，改了要兩邊一起更新。
 # 環境變數：SLOTS、GH_TOKEN、GITHUB_REPOSITORY；LIGHT_CMD＝還沒輪到時要另外檢查的事（印出 changed 就只更新那一部分）。
 set -uo pipefail

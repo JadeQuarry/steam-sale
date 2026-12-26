@@ -1642,7 +1642,7 @@
         h('p', null, 'Steam 依你所在的國家定價。條款禁止用 VPN 等方式假裝在別的國家，違反可能被停用帳號；真的搬家才能換地區，要用當地發行的付款方式結帳，而且三個月只能換一次。所以各地區價格只當參考。')),
       playerTags() && !playerTags().demo && siteOn('tags') ? tagAbout() : null,
       h('section', null, h('h2', null, '資料狀態'),
-        h('p', { class: 'muted' }, `更新時間 ${new Date(m.updated).toLocaleString('zh-TW', { hour12: false })}，預定一天更新三次。匯率日期 ${m.ratesDate || '—'}，收錄 ${int(m.games)} 款遊戲。`),
+        h('p', { class: 'muted' }, `更新時間 ${new Date(m.updated).toLocaleString('zh-TW', { hour12: false })}，一天更新三次。匯率日期 ${m.ratesDate || '—'}，收錄 ${int(m.games)} 款遊戲。`),
         h('table', { class: 'status' },
           h('thead', null, h('tr', null, ['地區', '熱門特價', '全部特價', '幣別'].map((t) => h('th', null, t)))),
           h('tbody', null, m.countries.map((c) => h('tr', null, h('td', null, `${c.name} ${c.tag || c.cc}`), h('td', { class: c.ok ? null : 'bad' }, c.ok ? int(c.n) : '還沒有資料'), h('td', null, c.ok ? int(c.all) : ''), h('td', null, c.stale ? `${c.cur}（上次的）` : c.cur))))),
@@ -1654,7 +1654,7 @@
           h('li', null, '只收錄遊戲本體，沒有軟體；追加內容只在限時免費時列出來。' + (m.free ? `免費遊戲只收最熱門的 ${m.free.n} 款。` : '')),
           m.free ? h('li', null, '免費遊戲的在線人數是更新當下查的，不是即時的。') : null,
           m.free ? h('li', null, '「快改成付費」是從開發者的公告和商店頁介紹自動找的，日期以他們說的為準，偶爾會漏掉或判斷錯。') : null,
-          h('li', null, '價格預定一天更新三次（凌晨 2 點、早上 10 點、傍晚 6 點過後），不過 GitHub 常常晚開始，可能晚好幾個小時，偶爾還會漏掉一次。真正更新的時間寫在最上面。剛開始的特價，要等下一次更新才看得到。限時免費會另外多查幾次，有變動就先更新。')))));
+          h('li', null, '價格一天更新三次，大約在凌晨 2 點、早上 10 點、傍晚 6 點過後，真正更新的時間寫在最上面。剛開始的特價，要等下一次更新才看得到。限時免費每半小時另外查一次，有變動就先更新。')))));
   }
 
   // ───────── 分頁切換與啟動 ─────────

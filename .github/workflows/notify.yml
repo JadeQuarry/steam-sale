@@ -2,22 +2,20 @@ name: 收藏特價通知
 
 # SSShop 和 SSShop PC 的收藏特價通知都從這裡發。實際的工作寫在 scripts/ci/notify.sh。
 on:
-  # SSShop PC 一更新完就檢查。半夜更新完的會自己跳過，等早上
+  # 「定時檢查」（clock.yml）每半小時叫一次（mode=auto），所以兩個網站更新完，都會在半小時內檢查到。
+  # 每一波特價只通知一次，已經通知過的不會再發，多檢查幾次也不會重複；半夜會自己跳過，等早上
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'run＝檢查收藏並發通知（半夜也照發）；auto＝定時檢查叫的，半夜不發；check＝只檢查鑰匙'
+        type: choice
+        options: [run, auto, check]
+        default: run
+  # 手動執行或改了程式的那種更新，做完馬上檢查
   workflow_run:
     workflows: [更新特價資料]
     types: [completed]
     branches: [main]
-  schedule:
-    # SSShop 在另一個專案，更新完沒辦法直接叫這裡，所以每小時來看一次。
-    # 每一波特價只通知一次，已經通知過的不會再發，所以多檢查幾次也不會重複；半夜會自己跳過
-    - cron: '11 * * * *'
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: 'run＝檢查收藏並發通知（半夜也照發）；check＝只檢查鑰匙'
-        type: choice
-        options: [run, check]
-        default: run
 
 permissions:
   contents: write # 把「通知過了」的記號存到 notify 分支
@@ -45,4 +43,4 @@ jobs:
           NOTIFY_KEY: ${{ secrets.NOTIFY_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.mode || 'run' }}
-          FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+          FORCE: ${{ inputs.mode == 'run' && '1' || '' }}
