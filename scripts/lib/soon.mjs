@@ -8,13 +8,14 @@ const KEEP_DAYS = 120; // 只看幾天內的公告
 const LATE_DAYS = 14; // 說好的日子過了幾天還是免費，就當作沒有要改
 
 // ───────── 從一則公告判斷 ─────────
-const THING = String.raw`(?!\s*(?:only|dlcs?|content|items?|currenc|gems?|coins?|cosmetic|battle|season|event|pass|expansions?|mounts?|skins?|subscri|membership|access|add-?ons?|features?|users?|players?|packs?|bundles?|shop|services?|ads?\b))`;
-const GO = String.raw`(?:go(?:es|ing)?|becom(?:e|es|ing)|turn(?:s|ing)?(?: into)?|(?:switch|transition|mov|chang|convert)(?:e|es|ed|ing|s)?\b[^.!?\n]{0,40}?\bto(?: being)?)`;
+const THING = String.raw`(?!\s*(?:only|dlcs?|content|items?|currenc|gems?|coins?|cosmetic|battle|season|event|pass|expansions?|mounts?|skins?|subscri|membership|access|add-?ons?|features?|users?|players?|packs?|bundles?|shop|services?|lodg|work|jobs?\b|leave\b|ads?\b|in (?:full|advance)|off\b|out\b|back\b|by\b))`;
+const GO = String.raw`(?:go(?:es|ing)?(?: back to(?: being)?)?|return(?:s|ing)? to(?: being)?|becom(?:e|es|ing)|turn(?:s|ing)?(?: into)?|(?:switch|transition|mov|chang|convert)(?:e|es|ed|ing|s)?\b[^.!?\n]{0,40}?\bto(?: being)?)`;
 const AFTER = String.raw`(?=\s*(?:[.,;:!?)\n]|$|to play\b|on steam\b|after\b|from\b|starting\b|as of\b|once\b|when\b|and\b|game\b|title\b|any\s?more\b))`;
 const PAID = [
-  new RegExp(String.raw`\bmak(?:e|ing)\b[^.!?\n]{0,60}?\s(?:an? |the |fully )*paid(?:[- ]to[- ]play)?\b${THING}`, 'gi'),
+  // make it a paid game、turn it into a paid game、make the game paid
+  /\b(?:mak(?:e|ing) (?:[^.,;:!?\n]{1,40}? )?|turn(?:s|ing)? [^.,;:!?\n]{1,40}? into )an? (?:fully )?paid (?:game|title|app|release|product|experience|model)\b/gi, new RegExp(String.raw`\bmak(?:e|ing) (?:it|(?:the|this|our) game) (?:fully )?paid\b${THING}`, 'gi'),
   new RegExp(String.raw`\b${GO}\s+(?:an? |the |fully |completely |our )*paid(?:[- ]to[- ]play)?\b${THING}`, 'gi'),
-  new RegExp(String.raw`\b(?:no longer (?:be |a )?(?:available for )?|(?:won't|will not) (?:be|stay|remain) )free(?:[- ]to[- ]play)?\b${AFTER}`, 'gi'),
+  new RegExp(String.raw`\b(?:no longer (?:be |a )?(?:available for )?|(?:won't|will not) (?:be|stay|remain) |stop(?:s|ping)? being )free(?:[- ]to[- ]play)?\b${AFTER}`, 'gi'),
   /(?:改為|轉為|變成|改成|轉成|變為|改为|转为|变成|转成|变为)(?:一款)?(?:付費|收費|買斷|付费|收费|买断)/g,
   /(?:[將将會会起]|即將|即将)(?:開始|开始|正式)?(?:收費|收费)|不再免費|不再免费/g,
   /有料(?:化|(?:に|ゲームに|版に)(?:なり|変更|移行|切り替))/g, /유료(?:화|(?:로| 게임으로) (?:전환|변경))/g, /стан(?:ет|овится) платн/gi,
@@ -127,6 +128,7 @@ export async function findSoon(http, { all, last, nowSec, lim, expired = () => f
     if (x) hits[id] = { ...x, g: all.get(id) };
     else delete hits[id];
   });
-  log(`  讀了 ${ok} 款的公告${fail ? `（${fail} 款沒讀到）` : ''}，還有 ${rest.filter((id) => !at[id]).length} 款沒讀過；快改成付費的 ${Object.keys(hits).length} 款`);
+  const found = Object.values(hits);
+  log(`  讀了 ${ok} 款的公告${fail ? `（${fail} 款沒讀到）` : ''}，還有 ${rest.filter((id) => !at[id]).length} 款沒讀過；快改成付費的 ${found.length} 款${found.length ? '：' : ''}${found.map((x) => `${x.g.n}（${x.w || '沒寫日期'}）`).join('、')}`);
   return { at, hits };
 }

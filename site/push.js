@@ -32,9 +32,9 @@
     return x;
   }
 
-  // site＝pc 或 sw；name＝主畫面圖示的名字；keys＝config.js 的公開鑰匙；db＝tags.js 的資料庫連線
+  // site＝pc 或 sw；name＝主畫面圖示的名字；what＝什麼時候會通知；keys＝config.js 的公開鑰匙；db＝tags.js 的資料庫連線
   // favs()＝目前的收藏編號；area()＝選好的國家，沒選就是 null；h＝網頁畫東西用的
-  function create({ site, name, keys, store, db, favs, area = () => null, h }) {
+  function create({ site, name, what = '收藏的遊戲開始特價', keys, store, db, favs, area = () => null, h }) {
     const nav = window.navigator;
     const can = 'serviceWorker' in nav && 'PushManager' in window && 'Notification' in window && !!(window.crypto && window.crypto.subtle);
     const apple = /iP(hone|ad|od)/.test(nav.userAgent) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
@@ -129,9 +129,9 @@
 
     // 「收藏」頁上面的開關
     const device = /iP(hone|od)/.test(nav.userAgent) ? '這支 iPhone' : apple ? '這台 iPad' : '這台裝置';
-    const TIME = '每天早上 9 點左右檢查一次。';
+    const TIME = '網站更新完就會檢查，半夜的等早上再通知。';
     const TEXT = {
-      off: ['特價通知', `收藏的遊戲開始特價時，通知${device}。${TIME}`],
+      off: ['特價通知', `${what}時，通知${device}。${TIME}`],
       home: ['特價通知', `${device} 要從主畫面的圖示打開這個網站，才能開啟通知。還沒有圖示的話，用 Safari 按「分享」，再選「加入主畫面」。`],
       old: ['特價通知', '系統要更新到 iOS 16.4 以上，才收得到通知。'],
       blocked: ['特價通知', apple ? `${device} 沒有允許通知。到「設定」→「通知」→「${name}」，打開「允許通知」，再回到這裡。` : '這個瀏覽器封鎖了通知。要收的話，按網址列左邊的圖示，把「通知」改成「允許」，再重新整理。'],
@@ -144,7 +144,7 @@
       box.hidden = now === 'no';
       if (box.hidden) return box;
       const c = area();
-      const [title, text] = now === 'on' ? ['特價通知已開啟', `收藏的遊戲${c ? `在你選的 ${c.length} 個國家` : ''}開始特價時會通知你。${TIME}`] : TEXT[now];
+      const [title, text] = now === 'on' ? ['特價通知已開啟', `${c ? what.replace('開始特價', `在你選的 ${c.length} 個國家開始特價`) : what}時會通知你。${TIME}`] : TEXT[now];
       const button = now === 'on' ? h('button', { type: 'button', class: 'toggle', disabled: !!busy, onclick: () => press(off, '關閉中…') }, busy || '關閉')
         : now === 'off' ? h('button', { type: 'button', class: 'btn-push', disabled: !!busy, onclick: () => press(on, '開啟中…') }, busy || '開啟通知') : null;
       box.replaceChildren(h('p', { role: 'status' }, h('b', null, title), note[now] || text), button || '');

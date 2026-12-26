@@ -18,6 +18,10 @@ test('看得懂：標題或內文說要改成付費，並找出日期', () => {
     ['Price change', 'On Jan. 12th, 2027 we are transitioning to a paid model.', '2027-01-12'],
     ['Leaving early access', 'The game becomes a paid title on 1/12/2027 or 12/01/2027 depending on where you live. After that it is not free any more.', ''],
     ["What's next", "I'm tentatively planning to make Cyber Robo a paid game on December 29, 2026. The expected price is $1.99 USD. Everyone who gets the game for free before the switch will keep the full game.", '2026-12-29', '2026-12-22'],
+    ['Last days to get Crime Land for free! And MOUSE MEMORY is 88%!', "Hurry up, because Crime Land is free for just a few more days!After December 31, I will try to turn Crime Land into a paid game. So get it while it's free now. Players who get it during its free period will keep it.What is the next update?The version 0.2 has a small neighbourhood with a building and a car, and every time you play the animals are in other places. It should release before the transition to a paid game.", '2026-12-31'],
+    ['MyKind is leaving Early Access and going back to being a paid game', 'The update is coming in January, and MyKind leaves Early Access with it.', ''],
+    ['The rebuild', "The update is coming on January 20. It's also the day MyKind stops being free. If it is already in your library, you keep it.", '2027-01-20'],
+    ['Thank you all', 'After the holidays we will be returning to a paid model. Until January 8, 2027 it is still free to claim.', '2027-01-08'],
     ['重要公告', '本遊戲將於 1 月 12 日起改為付費販售，在那之前加入收藏庫的玩家可以永久保留。', '2027-01-12'],
     ['关于收费的说明', '游戏将在2027年1月5日转为付费，已领取的玩家不受影响。', '2027-01-05'],
     ['お知らせ', '2027年1月20日より有料化いたします。', '2027-01-20'],
@@ -39,8 +43,12 @@ test('不會誤判：遊戲裡的東西要錢、付費追加內容、續作或�
     ['Going free', 'Home Builder is going free, and existing owners get Premium for free.'],
     ['Demo', 'The free demo is out now, and it is free until the full game launches on March 4, 2027.'],
     ['Sequel', 'Robo 2 will cost $5.99 USD when it launches in Q1 2027.'],
+    ['Hotfix', 'Fixed a bug where the merchant stops being free to move. Going back to paid lodging restores your health. You are returning to paid work after the war.'],
+    ['Fixes', 'The 500 shards for making an account are actually paid now, and paid on signing in. A new town could not change hero until it had paid for a bar.'],
+    ['Going free', 'We have decided to change Backpack Hunter from a paid title to a free game on Steam. The change will be permanent.'],
     ['Patch notes', 'Switching sets will no longer consume free attempts. Cleaning up raiders will no longer be quite so free.'],
     ['Items', 'Some cosmetics are going paid only. Paid currency is now shown first.'],
+    ['New cards', 'Ledger of Small Debts, Making Ends Meet, Ratchet, Trade-In, Paid in Advance, Rite of Return. Paid in Full makes every card count.'],
     ['更新公告', '付費道具調整：開始販售新的付費造型。本遊戲永久免費，不會改為付費。'],
   ]) assert.equal(read(title, text), null, `誤判了：${title}`);
 });

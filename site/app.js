@@ -35,6 +35,8 @@
   const BACK = '<path d="M15 5l-7 7 7 7"/>';
   const PLAYICON = '<path d="M9 7.5v9l7-4.5z"/>';
   const CHECK = '<path d="M5 12.5l4.5 4.5L19 7.5"/>';
+  const steamUrl = (id) => `https://store.steampowered.com/app/${id}/?l=tchinese`;
+  const newsUrl = (gid) => `https://store.steampowered.com/news/externalpost/steam_community_announcements/${gid}`; // 開發者的公告（Steam 會轉到公告頁）
   const extLink = (href, cls, ...kids) => h('a', { href, target: '_blank', rel: 'noopener', class: cls }, ...kids);
 
   // 設定與收藏存在這台裝置的瀏覽器裡（ssp. 開頭，跟任天堂版的分開）
@@ -542,6 +544,13 @@
         h('span', { class: 'foot' }, head, zhTag(r.f), partyTag(r.f), markTags(mark), deckTag(r.f), tail)),
       starBtn(r.id, 'star'), nopeBtn(r.id, r.n, 'nope', r.f), mark.r ? h('p', { class: 'hint say' }, h('b', null, '站長：'), mark.r) : null);
   }
+  // 追加內容沒有自己的遊戲頁，點了直接到 Steam
+  const dlcCard = (g) => h('li', { class: 'card' },
+    extLink(steamUrl(g.id), 'card-main dlc',
+      thumb(g.id, isAdult(g.f, markOf(g.pid)) ? null : g.i, g.n),
+      h('span', { class: 'info' }, h('span', { class: 'title', text: g.n }), g.pn ? h('span', { class: 'need', text: `要先有《${g.pn}》` }) : null),
+      h('span', { class: 'price' }, h('span', { class: 'nt', text: '免費' }), h('span', { class: 'local' }, h('s', null, `NT$${nt(g.o)}`))),
+      h('span', { class: 'foot' }, whenTag(g.t), h('span', { class: 'more-link', text: '到 Steam 領 ↗' }))));
   const whenTag = (end) => {
     const { text, soon } = endText(end);
     return text ? h('span', { class: 'when' + (soon ? ' soon' : ''), text }) : null;
@@ -565,19 +574,25 @@
   };
   const loadFree = () => once(S, 'free', async () => {
     const d = await getJson('free.json');
-    return (S.free = { gift: d.gift, week: d.week, list: d.id.map((id, i) => ({ id, n: d.n[i], r: d.r[i], q: d.q[i], f: d.f[i], d: d.d[i], i: d.i[i], pl: d.pl[i], ord: i })) });
+    return (S.free = { gift: d.gift, soon: d.soon || [], week: d.week, dlc: d.dlc || [], list: d.id.map((id, i) => ({ id, n: d.n[i], r: d.r[i], q: d.q[i], f: d.f[i], d: d.d[i], i: d.i[i], pl: d.pl[i], ord: i })) });
   });
-  // 現在看得到的限時免費：gift＝領了就是你的，week＝免費週末（只能玩到截止）
+  // 開發者說哪天要改成付費（YYYY-MM-DD，沒寫清楚就是空的）。各地時差最多差一天多，所以過了兩天才當作已經收費
+  const paidDay = (w) => (w ? `${Number(w.slice(5, 7))}/${Number(w.slice(8, 10))}` : '');
+  const stillFree = (w) => !w || Date.parse(w) + 2 * 86400000 > Date.now();
+  // 現在看得到的限時免費：gift＝領了就是你的，soon＝快改成付費，week＝免費週末（只能玩到截止），dlc＝限時送的追加內容
   function giftsNow() {
-    const now = (list) => list.filter((g) => live(g.t) && visible(g) && (!S.hideAdult || !isAdult(g.f, markOf(g.id))));
-    const d = S.free && S.free.list ? S.free : { gift: [], week: [] };
-    return { gift: now(d.gift), week: now(d.week) };
+    const ok = (id, f) => visible({ id, f }) && (!S.hideAdult || !isAdult(f, markOf(id)));
+    const d = S.free && S.free.list ? S.free : { gift: [], soon: [], week: [], dlc: [] };
+    return {
+      gift: d.gift.filter((g) => live(g.t) && ok(g.id, g.f)), soon: d.soon.filter((g) => stillFree(g.w) && ok(g.id, g.f)),
+      week: d.week.filter((g) => live(g.t) && ok(g.id, g.f)), dlc: d.dlc.filter((g) => live(g.t) && ok(g.pid, g.f)),
+    };
   }
-  // 有限時免費的遊戲時，底下的「免費」亮紅點
+  // 有還沒看過的限時免費遊戲時，底下的「免費」亮紅點；打開「限時免費」就算看過了（追加內容不算，免得常常亮）
+  const giftKeys = () => { const g = giftsNow(); return ['gift', 'soon', 'week'].flatMap((k) => g[k].map((x) => k[0] + x.id)); };
   function refreshGiftDot() {
-    const { gift, week } = giftsNow();
-    $('#giftDot').hidden = !(gift.length + week.length);
-    return gift.length + week.length;
+    const seen = new Set(idList(store.get('giftSeen', [])));
+    $('#giftDot').hidden = giftKeys().every((k) => seen.has(k));
   }
   let freeDom = null;
   function renderFree() {
@@ -606,15 +621,19 @@
   }
   function updateFree() {
     if (!freeDom || S.tab !== 'free') return;
-    const n = refreshGiftDot();
+    const { gift, soon, week, dlc } = giftsNow();
+    const n = gift.length + soon.length + week.length + dlc.length;
     freeDom.num.textContent = n || '';
+    if (S.gift) store.set('giftSeen', giftKeys());
+    refreshGiftDot();
     if (S.gift) {
-      const { gift, week } = giftsNow();
       const part = (title, text, cards) => (cards.length ? [h('h2', null, title), h('p', null, text), h('ul', { class: 'list' }, cards)] : []);
       freeDom.gifts.replaceChildren(...(n ? [
         ...part('領了就是你的', '平常要錢，現在 0 元。截止前到 Steam 領取，之後就一直是你的。', gift.map((g) => card({ ...g, s: 0, c: 100 }, country(S.meta.home)))),
+        ...part('快改成付費', '現在免費，開發者公告說之後要收費。先加進 Steam 收藏庫，收費之後還是你的。', soon.map((g) => listCard(g, [h('span', { class: 'nt', text: '免費' }), h('span', { class: 'local', text: g.w ? `${paidDay(g.w)} 起收費` : '快要收費' })]))),
         ...part('免費週末', '這幾天可以免費玩，時間到了要買才能繼續。', week.map((g) => listCard(g, [h('span', { class: 'nt', text: '免費玩' }), h('span', { class: 'local', text: `現價 NT$${nt(g.s)}` })], null, whenTag(g.t)))),
-      ] : [h('div', { class: 'state' }, h('b', null, '現在沒有限時免費的遊戲'), '平常要錢、暫時免費的遊戲會放在這裡。有的時候，底下的「免費」會出現紅點。')]));
+        ...part('限時送的追加內容', '平常要錢的角色包、擴充包，現在 0 元，領了就是你的。要先有那款遊戲才用得到。', dlc.map(dlcCard)),
+      ] : [h('div', { class: 'state' }, h('b', null, '現在沒有限時免費的遊戲'), '平常要錢、暫時免費的遊戲會放在這裡。有新的時候，底下的「免費」會出現紅點。')]));
       return;
     }
     const good = S.meta.free.good;
@@ -632,7 +651,6 @@
   const GTABS = [['price', '價格'], ['lang', '語言'], ['review', '評論'], ['info', '資訊'], ['shots', '畫面']];
   let game = null; // 目前開著的遊戲
   let lastFocus = null;
-  const steamUrl = (id) => `https://store.steampowered.com/app/${id}/?l=tchinese`;
 
   const routeOf = () => {
     const m = location.hash.match(/^#g\/(\d+)(?:\/([pv])(\d+))?$/);
@@ -658,7 +676,7 @@
     hideViewer();
     if (game) hideGame();
     const t = location.hash.slice(1);
-    if (RENDER[t] && t !== S.tab) go(t, false);
+    if (t === 'gift' ? !(S.tab === 'free' && S.gift) : RENDER[t] && t !== S.tab) go(t, false);
   }
   function openGame(id, row) {
     lastFocus = document.activeElement;
@@ -731,7 +749,8 @@
           entry.fw && live(entry.fw) ? h('span', { class: 'gbuy-trial', text: `免費週末：可以免費玩到 ${md(entry.fw * 1000)} ${clock(entry.fw * 1000)}` }) : null),
         extLink(steamUrl(id), 'btn-buy', '到 Steam 看 ↗'))
       : h('div', { class: 'gbuy' },
-        entry.f & F.FREE ? h('div', null, h('span', { class: 'gbuy-label', text: '臺灣' }), bigPrice(0, true), entry.pl ? h('span', { class: 'when', text: manyOf(entry.pl, '人在玩') }) : null)
+        entry.f & F.FREE ? h('div', null, h('span', { class: 'gbuy-label', text: '臺灣' }), bigPrice(0, true), entry.pl ? h('span', { class: 'when', text: manyOf(entry.pl, '人在玩') }) : null,
+          entry.sp && stillFree(entry.sp[0]) ? h('span', { class: 'gbuy-trial', text: `${entry.sp[0] ? `${paidDay(entry.sp[0])} 起收費` : '快要收費了'}，先領就是你的` }) : null)
           : h('div', null, h('span', { class: 'gbuy-label', text: '臺灣沒有販售' })),
         extLink(steamUrl(id), 'btn-buy', '到 Steam 看 ↗'));
     const panel = h('div', { class: 'gpanel', role: 'tabpanel', id: 'gpanel', tabindex: '0' });
@@ -807,7 +826,10 @@
   // 免費遊戲沒有價格好比，改成說明要不要另外花錢、有多少人在玩
   function freePanel(g) {
     const t = Date.parse(S.meta.updated);
+    const [when, news] = g.entry.sp && stillFree(g.entry.sp[0]) ? g.entry.sp : [];
     return h('section', { class: 'lowbox free' },
+      news ? h('p', null, h('b', null, '快改成付費'), `，開發者公告${when ? `說 ${paidDay(when)} 起` : '說之後'}要收費。現在到 Steam 加進收藏庫，收費之後還是你的。`) : null,
+      news ? h('p', { class: 'links' }, extLink(newsUrl(news), 'more-link', '看開發者的公告 ↗')) : null,
       h('p', null, h('b', null, '免費遊玩'), g.entry.f & F.IAP ? '，不用買就能玩。有遊戲內購買，有些東西要另外花錢。' : '，不用買就能玩。Steam 上沒有標示遊戲內購買。'),
       g.entry.pl ? h('p', null, h('b', null, int(g.entry.pl)), ' 人在玩', h('span', { class: 'muted', text: `（${md(t)} ${clock(t)} 更新時）` })) : null, // 查不到人數就不寫
       h('p', { class: 'links' }, extLink(`https://steamdb.info/app/${g.id}/charts/`, 'more-link', 'SteamDB 看人數變化 ↗')));
@@ -1593,7 +1615,7 @@
         h('ul', null,
           h('li', null, `「特價」：預設只列熱門的（評論 ${m.hotReviews} 則以上，或正在熱銷），切到「全部」會連冷門的一起列。可依熱銷、折扣、價格、評價、截止時間排序。`),
           m.free ? h('li', null, `「免費」：先列出「一直免費」的熱門遊戲。「推薦」是玩的人多、好評又有 ${m.free.good}% 以上的，也可以改看最多人玩、評價最好、最新上市。`) : null,
-          m.free ? h('li', null, '「免費」最上面可以換成「限時免費」：平常要錢、暫時免費的遊戲。有的領了就是你的，「免費週末」只能玩到截止。有這種遊戲時，底下的「免費」會出現紅點。') : null,
+          m.free ? h('li', null, '「免費」最上面可以換成「限時免費」：平常要錢、現在 0 元的遊戲，開發者說快要改成付費的，還有「免費週末」和限時送的追加內容。有新的遊戲時，底下的「免費」會出現紅點，看過就消失。') : null,
           h('li', null, '點任何一款遊戲：「價格」是臺灣現價、最低紀錄與各地區對照；「語言」分介面、語音、字幕；「評論」是 Steam 好評率' + (siteOn('tags') ? '、玩家標籤' : '') + '與外部評價；「資訊」是廠商、標籤、Steam Deck 等；「畫面」是預告片與截圖。'),
           h('li', null, '遊戲頁的價格清單上方有「選擇國家」，可以只列出你想看的國家。選好的只存在這台裝置。'),
           h('li', null, '「搜尋比價」：沒在特價的遊戲也查得到。'),
@@ -1603,9 +1625,9 @@
           h('li', null, '想像 app 一樣開啟：iPhone、iPad 用 Safari 開這個網頁，按「分享」再選「加入主畫面」。'))),
       !PUSH ? null : h('section', null, h('h2', null, '特價通知'),
         h('ul', null,
-          h('li', null, '在「收藏」頁最上面按「開啟通知」。收藏的遊戲在臺灣區開始特價時，會跳出遊戲名稱、折扣、價格和截止時間，點了就打開那款遊戲。'),
+          h('li', null, '在「收藏」頁最上面按「開啟通知」。收藏的遊戲在臺灣區開始特價時，會跳出遊戲名稱、折扣、價格和截止時間，點了就打開那款遊戲。有新的限時免費遊戲也會通知，追加內容不會。'),
           h('li', null, 'iPhone、iPad 要先把這個網頁加入主畫面，再從那個圖示打開來按。每台裝置要各自開啟。'),
-          h('li', null, '每天早上 9 點左右檢查一次，每款遊戲每一波特價只通知一次。同時超過三款就合成一則。'),
+          h('li', null, '網站更新完就會檢查，晚上 10 點到早上 8 點半不發，等早上再通知。每款遊戲每一波特價只通知一次，同時超過三款就合成一則。'),
           h('li', null, '開啟後，這台裝置的收藏清單和通知位址會加密存到資料庫，只有發通知的程式解得開。按「關閉」就會刪掉。'))),
       h('section', null, h('h2', null, '標籤的意思'),
         h('ul', null,
@@ -1619,7 +1641,7 @@
         h('p', null, 'Steam 依你所在的國家定價。條款禁止用 VPN 等方式假裝在別的國家，違反可能被停用帳號；真的搬家才能換地區，要用當地發行的付款方式結帳，而且三個月只能換一次。所以各地區價格只當參考。')),
       playerTags() && !playerTags().demo && siteOn('tags') ? tagAbout() : null,
       h('section', null, h('h2', null, '資料狀態'),
-        h('p', { class: 'muted' }, `更新時間 ${new Date(m.updated).toLocaleString('zh-TW', { hour12: false })}，每天凌晨更新一次。匯率日期 ${m.ratesDate || '—'}，收錄 ${int(m.games)} 款遊戲。`),
+        h('p', { class: 'muted' }, `更新時間 ${new Date(m.updated).toLocaleString('zh-TW', { hour12: false })}，一天更新三次。匯率日期 ${m.ratesDate || '—'}，收錄 ${int(m.games)} 款遊戲。`),
         h('table', { class: 'status' },
           h('thead', null, h('tr', null, ['地區', '熱門特價', '全部特價', '幣別'].map((t) => h('th', null, t)))),
           h('tbody', null, m.countries.map((c) => h('tr', null, h('td', null, `${c.name} ${c.tag || c.cc}`), h('td', { class: c.ok ? null : 'bad' }, c.ok ? int(c.n) : '還沒有資料'), h('td', null, c.ok ? int(c.all) : ''), h('td', null, c.stale ? `${c.cur}（上次的）` : c.cur))))),
@@ -1628,21 +1650,24 @@
         h('ul', null,
           h('li', null, '台幣金額是用匯率換算的參考值，沒有算海外交易手續費。臺灣區是 Steam 的實際台幣定價，不用換算。'),
           h('li', null, '價格是遊戲本身單買的價格。有時買組合包更便宜，可以到 Steam 商店頁往下找。'),
-          h('li', null, '只收錄遊戲本體，沒有追加內容和軟體。' + (m.free ? `免費遊戲只收最熱門的 ${m.free.n} 款。` : '')),
+          h('li', null, '只收錄遊戲本體，沒有軟體；追加內容只在限時免費時列出來。' + (m.free ? `免費遊戲只收最熱門的 ${m.free.n} 款。` : '')),
           m.free ? h('li', null, '免費遊戲的在線人數是更新當下查的，不是即時的。') : null,
-          h('li', null, '一天只更新一次，白天才開始的特價，要到隔天早上才看得到。')))));
+          m.free ? h('li', null, '「快改成付費」是從開發者的公告自動找的，日期以公告為準，偶爾會漏掉或判斷錯。') : null,
+          h('li', null, '價格一天更新三次，大約在凌晨 2 點、早上 10 點、傍晚 6 點過後，有時會晚一兩個小時。剛開始的特價，要等下一次更新才看得到。限時免費會另外多查幾次，有變動就先更新。')))));
   }
 
   // ───────── 分頁切換與啟動 ─────────
   const RENDER = { sale: renderSale, free: renderFree, search: renderSearch, fav: renderFav, about: renderAbout, admin: renderAdmin };
   function go(tab, push) {
+    const gift = tab === 'gift'; // 網址是 #gift（從通知點進來的）：直接看「限時免費」
+    if (gift) tab = 'free';
     if (!RENDER[tab]) tab = 'sale';
     S.tab = tab;
     document.querySelectorAll('.tabs button').forEach((b) => (b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
     if (push && location.hash.slice(1) !== tab) setHash('#' + tab, false);
     window.scrollTo(0, 0);
     saleDom = freeDom = null;
-    S.gift = false; // 從底下按「免費」進來，都從「一直免費」開始
+    S.gift = gift; // 從底下按「免費」進來，都從「一直免費」開始
     RENDER[tab]();
   }
   function showUpdated() {
@@ -1665,7 +1690,7 @@
     const busy = () => S.tab === 'admin' || !$('#viewer').hidden || /^(INPUT|SELECT)$/.test((document.activeElement || {}).tagName); // 正在打字、看圖或改設定就先不打擾
     try {
       const m = await getJson('meta.json');
-      if (m.updated !== S.meta.updated && !busy()) location.reload();
+      if ((m.built || m.updated) !== (S.meta.built || S.meta.updated) && !busy()) location.reload();
     } catch {
       /* 沒網路就沿用手上的資料 */
     }
@@ -1695,7 +1720,7 @@
     showNotice();
     PICK = SSPick.create({ store, h, countries: S.meta.countries });
     const T = playerTags();
-    if (T && T.putPush && SSSHOP_CONFIG.push) PUSH = SSPush.create({ site: 'pc', name: 'SSShop PC', keys: SSSHOP_CONFIG.push, store, db: T, h, favs: () => [...S.favs].filter((id) => !nopeIds.has(id)) });
+    if (T && T.putPush && SSSHOP_CONFIG.push) PUSH = SSPush.create({ site: 'pc', name: 'SSShop PC', what: '收藏的遊戲開始特價，或有新的限時免費遊戲', keys: SSSHOP_CONFIG.push, store, db: T, h, favs: () => [...S.favs].filter((id) => !nopeIds.has(id)) });
     // 全站設定：第一次來的人先等一下設定（最多 2 秒，同時先讀清單）再顯示；來過的人先照上次的顯示，讀到新設定有變再重畫
     const fresh = store.get('site', null) === null;
     const site = loadSite();
@@ -1713,7 +1738,7 @@
     go(location.hash.slice(1) || 'sale', false);
     if (routeOf()) syncRoute(); // 直接開某一款遊戲的網址
     refreshDots();
-    if (S.meta.free && S.meta.free.gifts + S.meta.free.weeks > 0) loadFree().then(refreshGiftDot, () => {}); // 有限時免費才先讀，好亮紅點
+    if (S.meta.free && S.meta.free.gifts + S.meta.free.weeks + (S.meta.free.soon || 0) > 0) loadFree().then(refreshGiftDot, () => {}); // 有限時免費才先讀，好亮紅點
     ready = true;
     if (PUSH) PUSH.start();
     // 網頁一直開著沒關（例如加到主畫面的）：切回來時，超過三分鐘就重讀一次設定
