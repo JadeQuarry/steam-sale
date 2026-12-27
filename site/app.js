@@ -603,11 +603,17 @@
     const { now, prev, days } = S.rankData[S.span];
     const sale = S.scope === 'sale';
     const ok = (id) => G[id] && boardShows(id, G[id], sale);
-    const top = now.filter(ok).slice(0, BOARD_SIZE);
-    const was = prev && new Map(prev.filter(ok).slice(0, BOARD_SIZE).map((id, i) => [id, i]));
+    const nameOf = (id) => normQ(G[id][0]) || id;
+    // 同名的（例如 Switch 版和 Switch 2 版）只列名次高的那個，後面的遞補
+    const pick = (ids) => {
+      const seen = new Set();
+      return ids.filter((id) => ok(id) && !seen.has(nameOf(id)) && seen.add(nameOf(id))).slice(0, BOARD_SIZE);
+    };
+    const top = pick(now);
+    const was = prev && new Map(pick(prev).map((id, i) => [nameOf(id), i]));
     dom.count.textContent = `${name}排行（${md(Date.parse(day + 'T12:00'))}）・${sale ? '特價中' : '全部遊戲'}前 ${top.length} 名`;
     dom.list.replaceChildren(...(top.length ? top.map((id, i) => {
-      const li = boardCard(id, G[id], sale, !was ? null : move(was.has(id) ? was.get(id) - i : null));
+      const li = boardCard(id, G[id], sale, !was ? null : move(was.has(nameOf(id)) ? was.get(nameOf(id)) - i : null));
       li.prepend(h('span', { class: 'pos' + (i < 3 ? ' top' : ''), 'aria-label': `第 ${i + 1} 名`, text: String(i + 1) }));
       return li;
     }) : [h('li', { class: 'state' }, h('b', null, '排行裡沒有符合的遊戲'), '等下一次更新就會有新的排行。')]));
