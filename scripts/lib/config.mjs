@@ -42,6 +42,7 @@ export const URLS = {
   query: 'https://api.steampowered.com/IStoreQueryService/Query/v1/', // 依條件列出遊戲（一次最多 1000 款）
   items: 'https://api.steampowered.com/IStoreBrowseService/GetItems/v1/', // 指定編號查遊戲
   players: 'https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/', // 一款遊戲現在幾個人在玩
+  weekly: 'https://api.steampowered.com/IStoreTopSellersService/GetWeeklyTopSellers/v1/', // 每週熱銷前一百名（可以查過去的）
   topPlayed: 'https://api.steampowered.com/ISteamChartsService/GetGamesByConcurrentPlayers/v1/', // 在線人數前一百名
   news: 'https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/', // 一款遊戲的公告
   tags: 'https://store.steampowered.com/tagdata/populartags/tchinese', // 標籤的官方中文名稱
@@ -65,6 +66,8 @@ export const LIMITS = {
   FETCH_MINUTES: 80, // 每次更新最多花幾分鐘抓資料，沒輪到的地區沿用上次的
   FULL_DAYS: 3, // 臺灣區每隔幾天把所有遊戲（含沒特價的）連同詳細資料整批更新一次
   FULL_PER_RUN: 2, // 其他地區每次更新輪流選幾個，把沒特價的定價也更新一遍（第一次執行會全部抓齊）。一天更新三次，四五天輪完
+  RANK_TOP: 600, // 關注排行每天記到第幾名
+  RANK_SEED_WEEKS: 9, // 第一次執行時，用官方每週熱銷補過去幾週的名次
   RANK_PAGES: 10, // 熱銷排行抓幾頁（一頁 1000 款）
   ITEM_LOOKUPS: 4000, // 每次最多逐一查幾款（新遊戲的詳細資料、確認特價是否真的結束）
   HISTORY_MIN_DAYS: 14, // 追蹤滿幾天後才顯示「史低」標籤

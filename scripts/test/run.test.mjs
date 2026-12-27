@@ -193,6 +193,32 @@ test('第一次執行：全部遊戲都進來，特價清單、比價、搜尋�
   assert.ok((await read('makers.json')).some((x) => x[0] === '發行商' && x[1] === makerId('發行商')));
 });
 
+test('關注排行：用官方每週熱銷補過去幾週，附上要顯示的資料；之後每天自己記', async () => {
+  const { dir, steam, go, read } = await setup(world());
+  const day0 = Date.parse(new Date(NOW.getTime() + 8 * 3600000).toISOString().slice(0, 10)) / 1000; // 臺灣時間的今天
+  const week = (n) => day0 - n * 7 * 86400;
+  steam.weekly = [[week(1), 90, 10, 999], [week(2), 20, 30, 40, 50, 90]]; // 999 是網站沒收的遊戲
+  await go();
+  const r = await read('rank.json');
+  assert.equal(r.day, (await read('meta.json')).rank);
+  assert.equal(r.d.now[0], 10, '今日照現在的熱銷順序');
+  assert.equal(r.d.prev[0], 90, '昨天用那一週的名次');
+  assert.ok(!r.d.prev.includes(999));
+  assert.equal(r.w.now[0], 90, '這幾天都是第一名的排前面');
+  assert.equal(r.w.prev[0], 20);
+  assert.deepEqual(r.G[10], ['中文名1', 8000, r.G[10][2], r.G[10][3], r.G[10][4], 500, 1000, 50, END]);
+  assert.deepEqual(r.G[90].slice(5), [300, 300, 0, 0]);
+  const file = path.join(dir, 'state', 'rank.json');
+  const one = JSON.parse(await fs.readFile(file, 'utf8'));
+  assert.equal(one.seeded, 2);
+  assert.equal(Object.keys(one.days).length, 15);
+  steam.weekly = [[week(1), 777]];
+  await go(new Date(NOW.getTime() + DAY));
+  const two = JSON.parse(await fs.readFile(file, 'utf8'));
+  assert.equal(Object.keys(two.days).length, 16, '補過就不再補');
+  assert.ok(!JSON.stringify(two).includes('777'));
+});
+
 test('第二次執行只抓特價的；特價結束、漏抓、改價都處理正確', async () => {
   const { go, sale, one, steam } = await setup(world());
   await go();

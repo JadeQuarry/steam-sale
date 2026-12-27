@@ -96,6 +96,12 @@ export class MockSteam {
       this.log.push({ kind: 'players', id: g && g.id });
       return g && g.players !== undefined && !this.noPlayers ? json({ response: { player_count: g.players, result: 1 } }) : new Response('{"response":{"result":42}}', { status: 404 });
     }
+    // 每週熱銷（照 2026-12-27 實際看到的）：不指定日期給最近公布的一週。weekly＝[第一天, 編號…]，由新到舊
+    if (u.pathname.includes('GetWeeklyTopSellers')) {
+      const q = JSON.parse(u.searchParams.get('input_json'));
+      const w = this.weekly && (q.start_date ? this.weekly.find((x) => x[0] === q.start_date) : this.weekly[0]);
+      return json({ response: w ? { start_date: w[0], ranks: w.slice(1).map((appid, i) => ({ rank: i + 1, appid, last_week_rank: i + 2 })) } : {} });
+    }
     if (u.pathname.includes('GetGamesByConcurrentPlayers')) {
       const top = this.noPlayers ? [] : [...this.games.values()].filter((g) => g.players).sort((a, b) => b.players - a.players).slice(0, 3);
       return json({ response: { ranks: top.map((g, k) => ({ rank: k + 1, appid: g.id, concurrent_in_game: g.players, peak_in_game: g.players * 2 })) } });

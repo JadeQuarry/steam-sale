@@ -92,6 +92,15 @@ export async function topIds(http, { pages, size = 1000, sleep = wait, onItem, .
   return out;
 }
 
+// 某一個地區的每週熱銷，照名次。from＝那一週的第一天（Unix 秒），不給的話是最近公布的一週
+export async function weeklyTop(http, { cc, from }) {
+  const q = { country_code: cc, context: { language: 'english', country_code: cc }, ...(from ? { start_date: from } : {}), page_start: 0, page_count: 100 };
+  const r = await http.getJson(`${URLS.weekly}?input_json=${encodeURIComponent(JSON.stringify(q))}`);
+  const x = r.ok && r.json && r.json.response;
+  if (!x || !x.start_date || !Array.isArray(x.ranks)) return null;
+  return { from: x.start_date, ids: x.ranks.slice().sort((a, b) => a.rank - b.rank).map((g) => g.appid).filter(Boolean) };
+}
+
 // 指定編號查遊戲（一次最多 100 款，再多網址會太長）
 export async function getItems(http, { ids, size = 100, expired = () => false, onItem, ...opts }) {
   let failed = 0;

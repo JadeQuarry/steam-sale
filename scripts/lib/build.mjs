@@ -6,6 +6,7 @@
 //   search/a、search/b    搜尋用的所有遊戲（a＝熱門，b＝其餘）
 //   cmp/0…1023            一款遊戲在各地區的價格（點進遊戲或看收藏時才讀其中一個檔）
 //   info/0…1023           一款遊戲的介紹、語言、截圖
+//   rank                  關注排行：今日、本週、本月的名次，附要顯示的遊戲資料（見 rank.mjs）
 //   mk/0…127、makers      哪家廠商有哪些遊戲（見 makers.mjs）
 //   free                  熱門免費遊戲（照推薦順序排）、限時免費（gift）、快改成付費的（soon）、免費週末（week）、限時送的追加內容（dlc）
 import fs from 'node:fs/promises';
@@ -16,6 +17,7 @@ import { shardOf } from './pack.mjs';
 import { F } from './steam.mjs';
 import { HOME } from './config.mjs';
 import { Makers } from './makers.mjs';
+import { boards } from './rank.mjs';
 
 // 簡體字 → 繁體字（一字對一字，只用在搜尋的別名）
 const S2T = new Map();
@@ -52,7 +54,7 @@ export function aliasOf(name, en, ja, sc) {
   return out.join('｜');
 }
 
-export async function buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim, free = { list: [] }, week = new Map(), soon = [], dlc = [] }) {
+export async function buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, rankLog = {}, tagNames, meta, nowSec, today, lim, free = { list: [] }, week = new Map(), soon = [], dlc = [] }) {
   const SHARDS = lim('SHARDS');
   await fs.rm(outDir, { recursive: true, force: true });
   for (const d of ['on', 'sale', 'search', 'cmp', 'info']) await fs.mkdir(path.join(outDir, d), { recursive: true });
@@ -225,6 +227,23 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     await write(`cmp/${n}.json`, { E: [...cmp[n].E.keys()], G: cmp[n].G });
     await fs.writeFile(path.join(outDir, `info/${n}.json`), `{${info[n].join(',')}}`);
   }
+  // ── 關注排行 ──
+  // 附上要顯示的遊戲資料（特價中的，加上每種排行的前 120 名）：[名稱, 評論數, 好評率, 標示, 封面, 現在價, 原價, 折扣, 截止]
+  const rankOut = boards(rankLog, (_, id) => (gameOf.has(id) ? id : 0), lim('RANK_TOP'));
+  if (rankOut) {
+    const lists = ['d', 'w', 'm'].flatMap((k) => [rankOut[k].now, rankOut[k].prev || []]);
+    const keep = new Set(lists.flatMap((l) => l.slice(0, 120)));
+    for (const id of lists.flat()) if (onSale(homeMap.get(id), nowSec)) keep.add(id);
+    const G = {};
+    for (const id of keep) {
+      const g = gameOf.get(id);
+      const v = freeIds.has(id) ? null : homeMap.get(id);
+      const cut = onSale(v, nowSec);
+      G[id] = [g.n, g.r, g.q, g.f, g.i, v ? (cut ? v[P] : v[O]) / 100 : freeIds.has(id) ? 0 : -1, v ? v[O] / 100 : 0, cut ? v[C] : 0, cut ? v[E] : 0];
+    }
+    for (const k of ['d', 'w', 'm']) for (const f of ['now', 'prev']) if (rankOut[k][f]) rankOut[k][f] = rankOut[k][f].filter((id) => keep.has(id));
+    await write('rank.json', { ...rankOut, G });
+  }
   const MK = lim('MAKER_SHARDS');
   await makers.write(outDir, MK);
   if (tagNames) await write('tags.json', tagNames);
@@ -245,7 +264,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
 
   const out = {
     v: 1, updated: meta.at, built: new Date(nowSec * 1000).toISOString(), since: meta.since, histMinDays: lim('HISTORY_MIN_DAYS'), histOk,
-    rates: meta.rates, ratesDate: meta.ratesDate, countries: outCountries, home: HOME, shards: SHARDS, mk: MK,
+    rates: meta.rates, ratesDate: meta.ratesDate, countries: outCountries, home: HOME, shards: SHARDS, mk: MK, rank: rankOut ? rankOut.day : '',
     hotReviews: lim('HOT_REVIEWS'), on: parts.map((x) => x.length), search: { a: sets.a.length, b: sets.b.length },
     games: gameOf.size, withInfo, bulk, free: { n: freeList.length, gifts: free.gift.length, soon: free.soon.length, weeks: free.week.length, dlc: free.dlc.length, good: lim('FREE_GOOD') }, notes: meta.notes || [],
   };

@@ -13,7 +13,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COUNTRIES, DATA_VERSION, HOME, HOST_LIMITS, USER_AGENT, limit } from './lib/config.mjs';
 import { createHttp } from './lib/http.mjs';
 import { getRates } from './lib/rates.mjs';
-import { crawl, topIds, getItems, getTagNames, parseBase, parseDetail, parsePrice, parseSingle, DATA_PRICE, DATA_OPTIONS, DATA_BASE, DATA_FULL, F } from './lib/steam.mjs';
+import { record, dayOf as rankDay } from './lib/rank.mjs';
+import { crawl, topIds, weeklyTop, getItems, getTagNames, parseBase, parseDetail, parsePrice, parseSingle, DATA_PRICE, DATA_OPTIONS, DATA_BASE, DATA_FULL, F } from './lib/steam.mjs';
 import { Region, onSale, P, O, C } from './lib/prices.mjs';
 import { buildSite } from './lib/build.mjs';
 import { fetchFree } from './lib/free.mjs';
@@ -202,6 +203,27 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   (await findWeeks(http, { week, nowSec, known: lastGifts.week, size: lim('PAGE_SIZE'), sleep })).forEach((id, k) => rankAll.set(id, k));
   if (!rankSale.size) warn('熱銷排行這次沒抓到，清單改用評論數排序');
 
+  // 關注排行：記下臺灣區今天的熱銷名次。第一次執行時，用官方的每週熱銷補過去幾週，本週、本月的排行才不用從零累積
+  const rankLog = await readJson(S('rank.json'), {});
+  record(rankLog, rankDay(now), { tw: [...rankAll.keys()].slice(0, lim('RANK_TOP')) });
+  if (!rankLog.seeded && rankLog.days && Object.keys(rankLog.days).length) {
+    let from;
+    let weeks = 0;
+    for (let i = 0; i < lim('RANK_SEED_WEEKS'); i++) {
+      const w = await weeklyTop(http, { cc: HOME, from });
+      if (!w || !w.ids.length || (from && w.from !== from)) break;
+      for (let d = 0; d < 7; d++) {
+        const day = new Date((w.from + d * 86400) * 1000).toISOString().slice(0, 10);
+        if (day < rankDay(now)) rankLog.days[day] ||= { tw: w.ids };
+      }
+      from = w.from - 7 * 86400;
+      weeks++;
+    }
+    if (weeks) rankLog.seeded = weeks;
+    record(rankLog, rankDay(now), {}); // 把太舊的刪掉
+    log(`關注排行：用官方每週熱銷補了 ${weeks} 週`);
+  }
+
   if (!light) {
     // ── 3. 其他地區 ──
     log('── 其他地區 ──');
@@ -309,7 +331,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
     meta.notes = notes;
     meta.at = now.toISOString(); // 價格是什麼時候抓的
   }
-  const site = await buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, tagNames, meta, nowSec, today, lim, free, week, dlc, soon: Object.entries(soon).map(([id, x]) => ({ id: Number(id), ...x })) });
+  const site = await buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, rankLog, tagNames, meta, nowSec, today, lim, free, week, dlc, soon: Object.entries(soon).map(([id, x]) => ({ id: Number(id), ...x })) });
   log(`── 完成 ── 遊戲 ${num(site.games)} 款（有詳細資料 ${num(site.withInfo)}），特價清單 熱門 ${num(site.on[0] + site.on[1])}＋其餘 ${num(site.on[2])}；免費 ${num(site.free.n)}（限時免費 ${site.free.gifts}、快改成付費 ${site.free.soon}、免費週末 ${site.free.weeks}、追加內容 ${site.free.dlc}）`);
 
   // ── 7. 存檔，下次接著用 ──
@@ -319,6 +341,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   await writeJson(S(`low-${HOME}.json`), regions.get(HOME).dumpLows());
   const soonIds = Object.keys(soon).map(Number);
   await writeJson(S('soon.json'), soon);
+  await writeJson(S('rank.json'), rankLog);
   await writeJson(S('gifts.json'), { sign: signOf(gifts, week, soonIds), week: [...week.keys()], soon: soonIds });
   if (light) return site; // 快取裡的價格沒有重抓，不用存
   await writeJson(K('version.json'), { v: DATA_VERSION });
