@@ -147,7 +147,9 @@
       const [title, text] = now === 'on' ? ['特價通知已開啟', `${c ? what.replace('開始特價', `在你選的 ${c.length} 個國家開始特價`) : what}時會通知你。${TIME}`] : TEXT[now];
       const button = now === 'on' ? h('button', { type: 'button', class: 'toggle', disabled: !!busy, onclick: () => press(off, '關閉中…') }, busy || '關閉')
         : now === 'off' ? h('button', { type: 'button', class: 'btn-push', disabled: !!busy, onclick: () => press(on, '開啟中…') }, busy || '開啟通知') : null;
-      box.replaceChildren(h('p', { role: 'status' }, h('b', null, title), note[now] || text), button || '');
+      // 存了什麼、怎麼刪，要在按「開啟通知」之前就看得到（「說明」分頁只有管理員看得到）
+      const kept = now === 'off' ? h('small', { text: '開啟後，收藏清單和通知用的資料會加密存到資料庫，按「關閉」就會刪掉。' }) : null;
+      box.replaceChildren(h('p', { role: 'status' }, h('b', null, title), note[now] || text, kept), button || '');
       if (now === 'off' && !reg && !busy) {
         // 還沒準備好就先不能按，不然 iPhone 不會跳出詢問
         button.disabled = true;

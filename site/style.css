@@ -108,6 +108,9 @@ s { text-decoration-thickness: 1px; }
 .move.up, .move.new { color: var(--best); }
 .move.down { color: var(--sale); }
 .board-note { padding: 14px 16px 4px; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+/* 特價頁最下面的一句話；清單還在讀取時先不出現，免得閃一下 */
+.foot-note { padding: 8px 16px 4px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.list:empty ~ .foot-note { display: none; }
 
 /* 遊戲卡片 */
 .list { display: grid; gap: 8px; padding: 8px 12px 0; }
@@ -192,6 +195,7 @@ a.card-main { padding-right: 12px; color: inherit; text-decoration: none; }
 .pushbox { display: flex; align-items: center; gap: 12px; margin: 8px 12px 0; padding: 11px 14px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
 .pushbox[hidden] { display: none; }
 .pushbox p { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.55; color: var(--muted); }
+.pushbox small { display: block; margin-top: 4px; font-size: 11.5px; }
 .pushbox b { display: block; font-size: 14px; font-weight: 700; color: var(--ink); }
 .pushbox button { flex: none; min-height: 38px; }
 .pushbox button:disabled { opacity: .55; }

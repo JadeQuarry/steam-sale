@@ -413,6 +413,10 @@
   let saleDom = null;
   let observer = null;
 
+  // 「說明」分頁只有管理員看得到，所以這句也放在特價頁最下面
+  const UNOFFICIAL = '這是個人使用的非官方工具，與 Valve 和 Steam 無關，價格一律以 Steam 商店實際顯示為準。';
+  const footNote = () => h('p', { class: 'foot-note', text: UNOFFICIAL });
+
   function renderSale() {
     if (boardOn()) return renderBoard();
     const view = $('#view');
@@ -439,7 +443,7 @@
     const list = h('ul', { class: 'list' });
     const sentinel = h('div', { class: 'sentinel' });
     saleDom = { regions, count, list, extra, sig: '' };
-    view.replaceChildren(switcher(), regions, filters, ...(bulk ? [bulk] : []), count, list, sentinel);
+    view.replaceChildren(switcher(), regions, filters, ...(bulk ? [bulk] : []), count, list, sentinel, footNote());
     if (observer) observer.disconnect();
     observer = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) growList(); }, { rootMargin: '600px' }) : null;
     if (observer) observer.observe(sentinel);
@@ -584,7 +588,7 @@
     boardDom = { count: h('p', { class: 'count', 'aria-live': 'polite' }), list: h('ul', { class: 'list' }), note: h('p', { class: 'board-note' }) };
     $('#view').replaceChildren(switcher(), h('div', { class: 'filters' },
       seg('哪一段時間', 'span', Object.entries(SPANS).map(([v, x]) => [v, x[0]])), seg('列哪些遊戲', 'scope', [['sale', '特價中'], ['all', '全部遊戲']]), adultToggle(paintBoard)),
-      boardDom.count, boardDom.list, boardDom.note);
+      boardDom.count, boardDom.list, boardDom.note, footNote());
     paintBoard();
   }
   async function paintBoard() {
@@ -1089,7 +1093,7 @@
       (on ? input : addBtn).focus();
     };
     const box = h('section', { class: 'gsec ptag-box' }, h('h3', null, '玩家標籤'), chips, addBtn, form, say,
-      h('p', { class: 'ptag-hint', text: T.demo ? '這是預覽，標籤是範例，不會存下來。正式版的標籤所有人都看得到。' : `所有人都看得到，不會顯示是誰留的。最多 ${MAX_CHARS} 個字、一款遊戲最多留 ${MAX_MINE} 個；點別人的標籤可以加一票，點自己的可以收回。` }));
+      h('p', { class: 'ptag-hint', text: T.demo ? '這是預覽，標籤是範例，不會存下來。正式版的標籤所有人都看得到。' : `所有人都看得到，不會顯示是誰留的，請不要寫姓名、電話。最多 ${MAX_CHARS} 個字、一款遊戲最多留 ${MAX_MINE} 個；點別人的標籤可以加一票，點自己的可以收回。` }));
     chips.replaceChildren(h('li', { class: 'muted', text: '正在讀取標籤…' }));
     T.list(codes).then(draw).catch((e) => {
       chips.replaceChildren(h('li', { class: 'muted', text: e && e.kind === 'quota' ? TAG_ERR.quota() : '讀不到標籤，請檢查網路後再試一次。' }));
@@ -1717,7 +1721,7 @@
     const m = S.meta;
     $('#view').replaceChildren(h('div', { class: 'prose' },
       h('section', null, h('h2', null, '這是什麼'),
-        h('p', null, '查看 Steam 的特價，並對照各地區的價格。這是個人使用的非官方工具，與 Valve 和 Steam 無關，價格一律以 Steam 商店實際顯示為準。任天堂遊戲請看 ', extLink('https://jadequarry.github.io/eshop-sale/', 'more-link', 'SSShop ↗'), '。')),
+        h('p', null, '查看 Steam 的特價，並對照各地區的價格。' + UNOFFICIAL + '任天堂遊戲請看 ', extLink('https://jadequarry.github.io/eshop-sale/', 'more-link', 'SSShop ↗'), '。')),
       h('section', null, h('h2', null, '怎麼用'),
         h('ul', null,
           !m.rank ? null : h('li', null, '「關注排行」：打開網站就會先看到，列出人氣前 50 名，分今日、本週、本月，並標出名次升降。名次依 Steam 臺灣區的熱銷順序計算，每天更新；也可以改看全部遊戲（包含沒特價的和免費的）。'),
