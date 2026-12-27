@@ -139,7 +139,7 @@ Steam 臺灣區有兩萬多款免費遊戲，只列最熱門的 300 款：先用
 | 改半夜不發通知的時段 | `scripts/lib/notify.mjs` 的 `run` |
 | 改通知的內容 | `scripts/lib/notify.mjs` |
 | 開關玩家標籤、成人向等 | 網站上的「管理員設定」 |
-| 改畫面 | `site/index.html`、`site/style.css`、`site/app.js` |
+| 改畫面 | `site/index.html`、`site/style.css`、`site/app.js`。返回和關閉要讓網頁自己收起畫面，不要呼叫 `history.back()`：iPhone 有時不理它，會卡在遊戲頁出不去 |
 
 ## 在自己電腦上執行（非必要）
 
