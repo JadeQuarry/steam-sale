@@ -97,13 +97,13 @@ s { text-decoration-thickness: 1px; }
 :root[data-theme="dark"] .bulk b { color: var(--accent); }
 .count { padding: 8px 16px 2px; font-size: 12px; color: var(--muted); }
 
-/* 特價頁最上面：全部特價／關注排行 */
+/* 特價頁最上面：關注排行／全部特價 */
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 10px 12px 2px; padding: 3px; border-radius: 12px; background: var(--chip); }
 .modes button { padding: 8px 10px; border-radius: 10px; font-size: 14px; color: var(--muted); }
 .modes button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 700; box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 /* 關注排行：名次疊在封面左上角 */
 .pos { position: absolute; left: 5px; top: 5px; z-index: 1; min-width: 26px; padding: 5px 6px; border-radius: 8px; background: #10151fe6; color: #fff; font: 700 14px/1 var(--font-num); text-align: center; pointer-events: none; }
-.pos.top { background: #ffc53d; color: #221500; }
+.pos.top3 { background: #ffc53d; color: #221500; } /* 不要叫 top：那是網頁最上面那一條的名字，會連它的排版一起套進來，數字就歪了 */
 .move { font: 700 12px/1 var(--font-num); white-space: nowrap; color: var(--muted); }
 .move.up, .move.new { color: var(--best); }
 .move.down { color: var(--sale); }

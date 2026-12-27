@@ -63,7 +63,8 @@
     tab: 'sale', cc: store.get('cc', 'TW'), sort: store.get('sort', 'hot'), wide: store.get('wide', false),
     zh: false, party: false, deck: false, low: false, q: '', sq: '', hideAdult: store.get('hideAdult', true),
     rec: false, cat: new Set(), // 篩選：站長推薦、分類標籤
-    board: store.get('board', false) === true, span: ['d', 'w', 'm'].find((x) => x === store.get('span', 'd')) || 'd', scope: store.get('scope', 'sale') === 'all' ? 'all' : 'sale', rankData: null, // 關注排行
+    board: true, // 「特價」頁正在看關注排行（true）還是全部特價（false）。不記住，每次打開都先看關注排行
+    span: ['d', 'w', 'm'].find((x) => x === store.get('span', 'd')) || 'd', scope: store.get('scope', 'sale') === 'all' ? 'all' : 'sale', rankData: null, // 關注排行：哪段時間、列哪些遊戲、讀到的資料
     fsort: store.get('fsort', 'rec'), gift: false, // 免費遊戲的排序；免費頁現在看的是不是限時免費
     favs: new Set(idList(store.get('fav', [])).filter(Number.isInteger)),
     nopes: idList(store.get('nope', [])).filter((x) => x && Number.isInteger(x.id)),
@@ -571,9 +572,10 @@
   const BOARD_SIZE = 50;
   let boardDom = null;
   const boardOn = () => S.board && !!S.meta.rank;
+  const loadRank = () => once(S, 'rankJob', async () => (S.rankData = await getJson('rank.json')));
   const switcher = () => (!S.meta.rank ? '' : h('div', { class: 'modes', role: 'group', 'aria-label': '特價頁要看什麼' },
-    [[false, '全部特價'], [true, '關注排行']].map(([v, label]) =>
-      h('button', { type: 'button', 'aria-pressed': String(boardOn() === v), onclick: () => { if (boardOn() === v) return; S.board = v; store.set('board', v); renderSale(); window.scrollTo(0, 0); } }, label))));
+    [[true, '關注排行'], [false, '全部特價']].map(([v, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(boardOn() === v), onclick: () => { if (boardOn() === v) return; S.board = v; renderSale(); window.scrollTo(0, 0); } }, label))));
   function renderBoard() {
     if (observer) observer.disconnect();
     saleDom = null;
@@ -590,7 +592,7 @@
     if (!S.rankData) {
       dom.count.textContent = '正在讀取排行…';
       try {
-        S.rankData = await getJson('rank.json');
+        await loadRank();
       } catch {
         if (dom !== boardDom || S.tab !== 'sale' || !boardOn()) return;
         dom.count.textContent = '';
@@ -614,7 +616,7 @@
     dom.count.textContent = `${name}排行（${md(Date.parse(day + 'T12:00'))}）・${sale ? '特價中' : '全部遊戲'}前 ${top.length} 名`;
     dom.list.replaceChildren(...(top.length ? top.map((id, i) => {
       const li = boardCard(id, G[id], sale, !was ? null : move(was.has(nameOf(id)) ? was.get(nameOf(id)) - i : null));
-      li.prepend(h('span', { class: 'pos' + (i < 3 ? ' top' : ''), 'aria-label': `第 ${i + 1} 名`, text: String(i + 1) }));
+      li.prepend(h('span', { class: 'pos' + (i < 3 ? ' top3' : ''), 'aria-label': `第 ${i + 1} 名`, text: String(i + 1) }));
       return li;
     }) : [h('li', { class: 'state' }, h('b', null, '排行裡沒有符合的遊戲'), '等下一次更新就會有新的排行。')]));
     dom.note.replaceChildren(what,
@@ -1502,13 +1504,13 @@
       remove: (x) => save({ block: S.site.block.filter((y) => y !== x.w) }, `已拿掉「${x.w}」。`),
     }));
 
-    const first = adminGroup(T, '第一次來訪的預設畫面', false, (body, { save }) => {
+    const first = adminGroup(T, '「全部特價」的預設地區和排序', false, (body, { save }) => {
       const cc = h('select', { class: 'select', id: 'startCc' }, S.meta.countries.map((c) => h('option', { value: c.cc, selected: c.cc === (S.site.start.cc || S.meta.home) }, c.name)));
       const sort = h('select', { class: 'select', id: 'startSort' }, SORTS.map(([v, label]) => h('option', { value: v, selected: v === (S.site.start.sort || 'hot') }, label)));
-      const keep = () => save({ start: { cc: cc.value, sort: sort.value } }, `已儲存：第一次來的人會先看到${country(cc.value).name}，依「${SORTS.find(([v]) => v === sort.value)[1]}」排序。`);
+      const keep = () => save({ start: { cc: cc.value, sort: sort.value } }, `已儲存：第一次來的人打開「全部特價」，會先看到${country(cc.value).name}，依「${SORTS.find(([v]) => v === sort.value)[1]}」排序。`);
       cc.addEventListener('change', keep);
       sort.addEventListener('change', keep);
-      body.append(h('p', { class: 'muted', text: '只影響還沒有自己選過地區或排序的人；選過的人照他自己的。' }),
+      body.append(h('p', { class: 'muted', text: '只影響還沒有自己選過地區或排序的人；選過的人照他自己的。打開網站先看到的是「關注排行」，不受這裡影響。' }),
         h('label', { class: 'fld' }, h('span', null, '先看哪個地區'), cc), h('label', { class: 'fld' }, h('span', null, '怎麼排序'), sort));
     });
 
@@ -1717,8 +1719,8 @@
         h('p', null, '查看 Steam 的特價，並對照各地區的價格。這是個人使用的非官方工具，與 Valve 和 Steam 無關，價格一律以 Steam 商店實際顯示為準。任天堂遊戲請看 ', extLink('https://jadequarry.github.io/eshop-sale/', 'more-link', 'SSShop ↗'), '。')),
       h('section', null, h('h2', null, '怎麼用'),
         h('ul', null,
-          h('li', null, `「特價」：預設只列熱門的（評論 ${m.hotReviews} 則以上，或正在熱銷），切到「全部」會連冷門的一起列。可依熱銷、折扣、價格、評價、截止時間排序。`),
-          !m.rank ? null : h('li', null, '「關注排行」：在「特價」頁最上面切換，列出人氣前 50 名，分今日、本週、本月，並標出名次升降。名次依 Steam 臺灣區的熱銷順序計算，每天更新；也可以改看全部遊戲（包含沒特價的和免費的）。'),
+          !m.rank ? null : h('li', null, '「關注排行」：打開網站就會先看到，列出人氣前 50 名，分今日、本週、本月，並標出名次升降。名次依 Steam 臺灣區的熱銷順序計算，每天更新；也可以改看全部遊戲（包含沒特價的和免費的）。'),
+          h('li', null, `${m.rank ? '「全部特價」：在「特價」頁最上面切換，' : '「特價」：'}預設只列熱門的（評論 ${m.hotReviews} 則以上，或正在熱銷），切到「全部」會連冷門的一起列。可依熱銷、折扣、價格、評價、截止時間排序。`),
           m.free ? h('li', null, `「免費」：先列出「一直免費」的熱門遊戲。「推薦」是玩的人多、好評又有 ${m.free.good}% 以上的，也可以改看最多人玩、評價最好、最新上市。`) : null,
           m.free ? h('li', null, '「免費」最上面可以換成「限時免費」：平常要錢、現在 0 元的遊戲，開發者說快要改成付費的，還有「免費週末」和限時送的追加內容。有新的遊戲時，底下的「免費」會出現紅點，看過就消失。') : null,
           h('li', null, '點任何一款遊戲：「價格」是臺灣現價、最低紀錄與各地區對照；「語言」分介面、語音、字幕；「評論」是 Steam 好評率' + (siteOn('tags') ? '、玩家標籤' : '') + '與外部評價；「資訊」是廠商、標籤、Steam Deck 等；「畫面」是預告片與截圖。'),
@@ -1826,15 +1828,15 @@
     PICK = SSPick.create({ store, h, countries: S.meta.countries });
     const T = playerTags();
     if (T && T.putPush && SSSHOP_CONFIG.push) PUSH = SSPush.create({ site: 'pc', name: 'SSShop PC', what: '收藏的遊戲開始特價，或有新的限時免費遊戲', keys: SSSHOP_CONFIG.push, store, db: T, h, favs: () => [...S.favs].filter((id) => !nopeIds.has(id)) });
-    // 全站設定：第一次來的人先等一下設定（最多 2 秒，同時先讀清單）再顯示；來過的人先照上次的顯示，讀到新設定有變再重畫
+    // 全站設定：第一次來的人先等一下設定（最多 2 秒，同時先讀排行）再顯示；來過的人先照上次的顯示，讀到新設定有變再重畫
     const fresh = store.get('site', null) === null;
     const site = loadSite();
     if (fresh) {
-      loadSale(S.cc, 0).catch(() => {});
+      (boardOn() ? loadRank() : loadSale(S.cc, 0)).catch(() => {});
       await Promise.race([site, new Promise((r) => setTimeout(r, 2000))]);
       showNotice();
     }
-    // 沒有自己選過地區或排序的人，先照管理員設定的預設畫面
+    // 沒有自己選過地區或排序的人，「全部特價」先照管理員設定的
     const first = S.site.start;
     if (store.get('cc', null) === null && first.cc && country(first.cc) && country(first.cc).ok) S.cc = first.cc;
     if (store.get('sort', null) === null && SORTS.some(([v]) => v === first.sort)) S.sort = first.sort;
