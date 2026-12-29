@@ -42,7 +42,8 @@ class Phone {
   take() { return this.got.splice(0).map((n) => ({ t: n.title, b: n.body, u: n.navigate })); }
 }
 
-// 假的世界：pc＝{ 編號: { n, tw: [現價, 原價, 折扣, 截止] 或 [定價], f } }；sw＝{ 代碼: { n, c: { 地區: [原價, 特價, 截止] } } 或 { r: 新代碼 } }
+// 假的世界：pc＝{ 編號: { n, tw: [現價, 原價, 折扣, 截止] 或 [定價], f, w: [之前最低, 哪一天, 史低標籤] } }；
+//           sw＝{ 代碼: { n, c: { 地區: [原價, 特價, 截止, 史低標籤] } } 或 { r: 新代碼 } }
 class World {
   constructor() {
     this.docs = new Map();
@@ -93,14 +94,14 @@ class World {
       for (const [id, g] of Object.entries(this.pc)) {
         if (Math.floor(id / 10) % 4 !== n) continue;
         const p = g.tw && g.tw.length > 1 ? [...g.tw.slice(0, 3), E.push(g.tw[3]) - 1] : g.tw;
-        G[id] = { n: g.n, f: g.f || 0, p: [[9900, 19900, 50, E.push(END) - 1], ...(p ? [p] : [])] };
+        G[id] = { n: g.n, f: g.f || 0, p: [[9900, 19900, 50, E.push(END) - 1], ...(p ? [p] : [])], ...(g.w ? { w: g.w } : {}) };
       }
       return json({ E, G });
     }
     const shard = (key, n) => [...key].reduce((x, ch) => (x * 31 + ch.charCodeAt(0)) >>> 0, 0) % n;
     if (m[2] === 'meta.json') return json({ updated: NOW.toISOString(), shards: 4, mk: 8, rates: { TWD: 1, HKD: 4, JPY: 0.2, USD: 32 }, countries: [{ cc: 'TW', name: '臺灣', cur: 'TWD' }, { cc: 'HK', name: '香港', cur: 'HKD' }, { cc: 'JP', name: '日本', cur: 'JPY' }, { cc: 'US', name: '美國', cur: 'USD' }] });
     const n = Number(m[2].match(/cmp\/(\d+)\.json/)[1]);
-    return json(Object.fromEntries(Object.entries(this.sw).filter(([k]) => shard(k, 4) === n).map(([k, g]) => [k, g.r ? g : { n: g.n, c: Object.fromEntries(Object.entries(g.c).map(([cc, [reg, sale, end]]) => [cc, [parseInt(k, 36), reg, sale || 0, end || 0]])) }])));
+    return json(Object.fromEntries(Object.entries(this.sw).filter(([k]) => shard(k, 4) === n).map(([k, g]) => [k, g.r ? g : { n: g.n, c: Object.fromEntries(Object.entries(g.c).map(([cc, [reg, sale, end, flag]]) => [cc, [parseInt(k, 36), reg, sale || 0, end || 0, ...(flag === undefined ? [] : [-1, 0, flag])]])) }])));
   }
   async go(now = NOW, opt = {}) {
     const next = await run({ keys: KEYS, cfg: CFG, fetch: this.fetch, state: this.state, now, wait: 0, log: (x) => this.lines.push(x), ...opt });
@@ -182,6 +183,56 @@ test('加收藏時就已經在特價的不通知；之後結束又開始就會',
   w.pc[20].tw = [40, 100, 60, END];
   await w.go(later(3));
   assert.deepEqual(p.take().map((x) => x.t), ['乙　−60%']);
+});
+
+test('通知標題帶新史低／平史低；管理員關掉「史低」就不帶，一次很多款合成一則的也不帶', async () => {
+  const w = new World();
+  const pc = new Phone('a');
+  const sw = new Phone('b');
+  w.pc = { 10: { n: '甲', tw: [100] }, 20: { n: '乙', tw: [100] }, 30: { n: '丙', tw: [100] } };
+  const c = { TW: [1000], JP: [5500], US: [30] };
+  w.sw = { h1: { n: ['薩爾達'], c } };
+  await w.add('pc_U1', pc, [10, 20, 30]);
+  await w.add('sw_U1', sw, ['h1']);
+  await w.go();
+  pc.take();
+  sw.take();
+  w.pc[10] = { n: '甲', tw: [40, 100, 60, END], w: [50, 20800, 2] };
+  w.pc[20] = { n: '乙', tw: [50, 100, 50, END], w: [50, 20800, 1] };
+  w.pc[30] = { n: '丙', tw: [70, 100, 30, END], w: [50, 20800, 0] };
+  c.US = [30, 24, END, 2]; // 最便宜的是日本，標籤要跟著日本
+  c.JP = [5500, 2750, END, 1];
+  await w.go(later(1));
+  assert.deepEqual(pc.take().map((x) => x.t), ['丙　−30%', '乙　−50%・平史低', '甲　−60%・新史低']);
+  assert.deepEqual(sw.take().map((x) => x.t), ['薩爾達　−50%・平史低']);
+
+  // 管理員關掉「史低」
+  const off = new World();
+  const p2 = new Phone('c');
+  const s2 = new Phone('d');
+  off.config = { pcsite: { off: ['low'] }, site: { off: ['low'] } };
+  off.pc = { 10: { n: '甲', tw: [100] } };
+  off.sw = { h1: { n: ['薩爾達'], c: { TW: [1000] } } };
+  await off.add('pc_U1', p2, [10]);
+  await off.add('sw_U1', s2, ['h1']);
+  await off.go();
+  p2.take();
+  s2.take();
+  off.pc[10] = { n: '甲', tw: [40, 100, 60, END], w: [50, 20800, 2] };
+  off.sw.h1.c.TW = [1000, 500, END, 2];
+  await off.go(later(1));
+  assert.deepEqual([p2.take().map((x) => x.t), s2.take().map((x) => x.t)], [['甲　−60%'], ['薩爾達　−50%']]);
+
+  // 一次超過三款：合成一則，維持簡短
+  const many = new World();
+  const p3 = new Phone('e');
+  many.pc = Object.fromEntries([1, 2, 3, 4].map((k) => [k * 10, { n: `遊戲${k}`, tw: [100] }]));
+  await many.add('pc_U1', p3, [10, 20, 30, 40]);
+  await many.go();
+  p3.take();
+  for (const k of [1, 2, 3, 4]) many.pc[k * 10] = { n: `遊戲${k}`, tw: [100 - k * 10, 100, k * 10, END], w: [95, 20800, 2] };
+  await many.go(later(1));
+  assert.deepEqual(p3.take().map((x) => [x.t, x.b]), [['收藏的 4 款開始特價', '遊戲4 −40%、遊戲3 −30%、遊戲2 −20%、遊戲1 −10%']]);
 });
 
 test('SSShop（Switch）：寫最便宜的地區；別區更便宜時再通知一次，比較貴的不吵', async () => {

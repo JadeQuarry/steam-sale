@@ -25,8 +25,10 @@ const until = (end) => (end ? `，${clock(end)} 截止` : '');
 
 // ───────── 兩個網站的資料 ─────────
 // look(收藏的編號) 回傳 { key, name, link, rows: 各地區的價格，由便宜排到貴 }；沒有資料或被隱藏就回傳 null
-// rows 的 m 是用來做記號的名字（同一個地區的同一個商品永遠一樣），cc 是地區代碼，sale＝正在特價
+// rows 的 m 是用來做記號的名字（同一個地區的同一個商品永遠一樣），cc 是地區代碼，sale＝正在特價，
+// hl＝史低標籤（網站資料算好的：1 平史低、2 新史低；管理員關掉「史低」就一律 0）
 const saleText = (pct) => (pct >= 100 ? '限時免費' : `−${pct}%`);
+const LOW_TEXT = { 1: '・平史低', 2: '・新史低' };
 const isAdult = (m, guess) => m.a === 1 || (m.a !== 0 && guess);
 
 const PC = {
@@ -44,7 +46,8 @@ const PC = {
       if (!e || m.h || bans.has(id) || (site.off.includes('adult') && isAdult(m, !!(e.f & 64)))) return null;
       const p = e.p[k];
       const end = p && p.length > 1 ? s.E[p[3]] || 0 : 0;
-      const rows = p && p.length > 1 && live(end) ? [{ m: String(id), cc: meta.home, sale: true, pct: p[2], now: p[0] / div, reg: p[1] / div, twd: p[0] / div, end }] : [];
+      const hl = !site.off.includes('low') && Array.isArray(e.w) ? e.w[2] || 0 : 0; // e.w＝[之前最低, 哪一天, 標籤]，只有臺灣區
+      const rows = p && p.length > 1 && live(end) ? [{ m: String(id), cc: meta.home, sale: true, pct: p[2], now: p[0] / div, reg: p[1] / div, twd: p[0] / div, end, hl }] : [];
       return { key: id, name: e.n, link: `#g/${id}`, rows };
     };
   },
@@ -90,7 +93,7 @@ const SW = {
         const [off, reg, cut, end] = p;
         const sale = cut > 0 && live(end);
         const eff = sale ? cut : reg;
-        if (eff > 0) rows.push({ m: `${c.cc}:${off}`, cc: c.cc, c, sale, pct: sale ? Math.round((1 - cut / reg) * 100) : 0, twd: eff * rate, was: reg * rate, end: sale ? end : 0 });
+        if (eff > 0) rows.push({ m: `${c.cc}:${off}`, cc: c.cc, c, sale, pct: sale ? Math.round((1 - cut / reg) * 100) : 0, twd: eff * rate, was: reg * rate, end: sale ? end : 0, hl: sale && !site.off.includes('low') ? p[6] || 0 : 0 });
       }
       rows.sort((a, b) => a.twd - b.twd);
       return { key, name: e.n.find(Boolean) || '', link: `#g/${encodeURIComponent(key)}`, rows };
@@ -312,7 +315,7 @@ export async function run({ keys, cfg, state = {}, now = new Date(), force = fal
     // 折扣最大的最後送，手機上會排在最上面
     for (const x of news.reverse()) {
       if (next.dead[deadMark(r)]) return;
-      if (await push(`${short(x.name, 60)}　${saleText(x.d.pct)}`, site.say(x.d, x.fresh, x.low), x.link, x.d.end)) keep(x.fresh);
+      if (await push(`${short(x.name, 60)}　${saleText(x.d.pct)}${LOW_TEXT[x.d.hl] || ''}`, site.say(x.d, x.fresh, x.low), x.link, x.d.end)) keep(x.fresh);
     }
   }
 }
