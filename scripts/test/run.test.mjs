@@ -38,7 +38,7 @@ async function setup(games, env = {}) {
       let j = 0;
       s.x.forEach((d, i) => {
         j += d;
-        out.push({ id: on.id[j], name: on.n[j], en: on.e[j], alias: on.a[j], price: s.s[i], orig: s.o[i], pct: s.c[i], end: s.E[s.t[i]], start: s.g ? s.g[i] : 0, low: s.l.includes(i), part: k, f: on.f[j] });
+        out.push({ id: on.id[j], name: on.n[j], en: on.e[j], alias: on.a[j], price: s.s[i], orig: s.o[i], pct: s.c[i], end: s.E[s.t[i]], start: s.g ? s.g[i] : 0, low: (s.n || []).includes(i) ? 2 : s.l.includes(i) ? 1 : 0, part: k, f: on.f[j] });
       });
     }
     return out;
@@ -48,7 +48,13 @@ async function setup(games, env = {}) {
     const g = c.G[id];
     return g && { ...g, price: Object.fromEntries(g.p.map((p, k) => [MOCK_COUNTRIES[k].cc, p && { now: p[0], orig: p[1], pct: p[2], end: c.E[p[3]] }]).filter((x) => x[1])) };
   };
-  return { dir, steam, go, read, sale, one };
+  // 存檔裡臺灣區的最低價紀錄：編號 → [最低價, 哪一天]
+  const lows = async () => {
+    const d = JSON.parse(await fs.readFile(path.join(dir, 'state', 'low-TW.json'), 'utf8'));
+    let id = 0;
+    return new Map(d.i.map((step, k) => [(id += step), [d.l[k] / 100, d.d[k]]]));
+  };
+  return { dir, steam, go, read, sale, one, lows };
 }
 // 十二款遊戲：1～8 特價中（評論由多到少），9、10 沒特價，11 臺灣沒賣，12 只有日本特價
 const world = () => [
@@ -156,7 +162,7 @@ test('臺灣慣用譯名：系列名比對整個詞，普通單字要整個名�
 });
 
 test('第一次執行：全部遊戲都進來，特價清單、比價、搜尋、詳細資料都正確', async () => {
-  const { go, sale, one, read } = await setup(world());
+  const { go, sale, one, read, lows } = await setup(world());
   const { site } = await go();
   assert.deepEqual(site.countries.map((c) => [c.cc, c.ok, c.all]), [['TW', true, 8], ['JP', true, 9], ['US', true, 9], ['HK', true, 8]]);
   const tw = await sale('TW');
@@ -170,7 +176,8 @@ test('第一次執行：全部遊戲都進來，特價清單、比價、搜尋�
   const g = await one(10);
   assert.deepEqual(Object.keys(g.price), ['TW', 'JP', 'US', 'HK']);
   assert.deepEqual(g.price.JP, { now: 2000, orig: 4000, pct: 50, end: END });
-  assert.deepEqual(g.w, [500, Math.floor(NOW / DAY)], '追蹤以來最低價');
+  assert.equal(g.w, undefined, '第一次抓就在特價：沒有之前的價格可以比');
+  assert.deepEqual((await lows()).get(10), [500, Math.floor(NOW / DAY)], '追蹤以來最低價');
   assert.deepEqual((await one(90)).price.TW, { now: 300, orig: undefined, pct: undefined, end: undefined });
   const only = await one(110);
   assert.equal(only.n, '別區限定');
@@ -240,19 +247,41 @@ test('第二次執行只抓特價的；特價結束、漏抓、改價都處理�
   assert.equal(tw.get(20).start, Math.floor(later / DAY), '改價那天算新的一波特價');
   assert.equal(tw.get(90).start, Math.floor(later / DAY));
   assert.equal(tw.get(40).start, 0, '第一次抓就在特價的，不知道哪天開始');
-  assert.deepEqual((await one(10)).w, [500, Math.floor(NOW / DAY)], '最低價紀錄留著');
+  assert.deepEqual((await one(10)).w, [500, Math.floor(NOW / DAY), 0], '最低價紀錄留著');
 });
 
-test('史低：追蹤滿 14 天才標，而且要是目前的最低價', async () => {
-  const { go, sale, steam } = await setup(world());
-  await go();
-  assert.ok((await sale('TW')).every((x) => !x.low));
-  steam.games.get(20).price.TW = [1000, 700, END + 30 * 86400];
-  for (const g of steam.games.values()) for (const p of Object.values(g.price)) if (p[2]) p[2] = END + 30 * 86400;
-  await go(new Date(+NOW + 15 * DAY));
+test('史低：同一波特價不標；之後每一波跟之前的最低價比，分新史低、平史低', async () => {
+  const { go, sale, one, read, steam } = await setup(world());
+  const day = (t) => Math.floor(t / DAY);
+  const set = (id, p) => { steam.games.get(id).price.TW = p; };
+  const { site } = await go();
+  assert.ok((await sale('TW')).every((x) => x.low === 0), '第一次抓就在特價的，沒有之前的價格可以比');
+  assert.equal((await one(10)).w, undefined);
+  assert.deepEqual([site.histOk, site.histMinDays], [undefined, undefined], '不再有「滿幾天才標」');
+
+  await go(new Date(+NOW + DAY));
+  assert.ok((await sale('TW')).every((x) => x.low === 0), '同一波隔天再抓：不會因為昨天也是這個價錢就變成平史低');
+
+  for (const id of [10, 20, 30, 40, 50, 60, 70, 80]) set(id, [1000, null]); // 特價全部結束
+  await go(new Date(+NOW + 12 * DAY));
+  assert.equal((await sale('TW')).length, 0);
+  assert.deepEqual((await one(10)).w, [500, day(NOW), 0], '沒特價：之前最低就是紀錄以來最低');
+
+  // 新的一波：10 同價、20 更低、30 比較貴、90 第一次特價
+  const E2 = END + 60 * 86400;
+  set(10, [1000, 500, E2]);
+  set(20, [1000, 400, E2]);
+  set(30, [1000, 700, E2]);
+  set(90, [300, 150, E2]);
+  await go(new Date(+NOW + 40 * DAY));
   const tw = new Map((await sale('TW')).map((x) => [x.id, x]));
-  assert.ok(tw.get(10).low);
-  assert.ok(!tw.get(20).low, '現在 700，之前到過 500，不是史低');
+  assert.deepEqual([10, 20, 30, 90].map((id) => tw.get(id).low), [1, 2, 0, 0]);
+  assert.deepEqual((await one(10)).w, [500, day(NOW), 1], '平史低');
+  assert.deepEqual((await one(20)).w, [500, day(NOW), 2], '新史低：之前最低是 500');
+  assert.deepEqual((await one(30)).w, [500, day(NOW), 0], '現在 700，之前到過 500');
+  assert.deepEqual((await one(90)).w, [300, day(NOW), 0], '之前只看過原價，不標');
+  const r = await read('rank.json');
+  assert.deepEqual([r.G[10][9], r.G[20][9], r.G[30].length], [1, 2, 9], '關注排行的卡片也拿得到標籤；沒標籤的不多帶一欄');
 });
 
 test('某個地區連不上或幣別不對：沿用上次的價格並註明，其他地區照常', async () => {
@@ -277,14 +306,15 @@ test('臺灣區連不上：整個更新中止，不會把網站換成壞資料',
 });
 
 test('快取不見了：自動整批重抓，臺灣區的最低價紀錄不會歸零', async () => {
-  const { go, one, steam, dir } = await setup(world());
+  const { go, one, sale, steam, dir } = await setup(world());
   await go();
   await fs.rm(path.join(dir, 'cache'), { recursive: true });
   steam.games.get(10).price.TW = [1000, 800, END];
   const { site } = await go(new Date(+NOW + DAY));
   assert.equal(site.games, 12);
   assert.equal(site.withInfo, 12);
-  assert.deepEqual((await one(10)).w, [500, Math.floor(NOW / DAY)]);
+  assert.deepEqual((await one(10)).w, [500, Math.floor(NOW / DAY), 0], '現在 800，之前到過 500');
+  assert.ok((await sale('TW')).every((x) => x.low === 0), '只剩最低價備份時不會整批誤標');
 });
 
 test('下架的遊戲在整批更新後移除；匯率連不上時沿用上次的', async () => {
@@ -309,14 +339,14 @@ test('組合包比單買便宜時：列的還是遊戲本身的價格；只有�
   const w = world();
   w[0].pack = { TW: [1700, 480, END], JP: [9000, 1900, END] }; // 10：單買 500、2000
   w[8].pack = { TW: [900, 250, END] }; // 90：單買 300，本身沒特價
-  const { go, sale, one, steam } = await setup(w);
+  const { go, sale, one, steam, lows } = await setup(w);
   await go();
   const tw = new Map((await sale('TW')).map((x) => [x.id, x]));
   assert.deepEqual([tw.get(10).price, tw.get(10).orig, tw.get(10).pct], [500, 1000, 50]);
   assert.ok(!tw.has(90));
   const g = await one(10);
   assert.equal(g.price.JP.now, 2000);
-  assert.deepEqual(g.w, [500, Math.floor(NOW / DAY)], '最低價也不能記成組合包的');
+  assert.deepEqual((await lows()).get(10), [500, Math.floor(NOW / DAY)], '最低價也不能記成組合包的');
   assert.equal((await one(90)).price.TW.now, 300);
 
   // 單買價查不到時沿用上次的，不拿組合包的價格充數，也不會被當成下架
@@ -340,7 +370,7 @@ test('第一次就把每個地區沒特價的定價也抓齊，之後才輪流�
 });
 
 test('資料版本不同（算法改過）：舊紀錄不沿用，從頭開始', async () => {
-  const { go, one, steam, dir } = await setup(world());
+  const { go, one, steam, dir, lows } = await setup(world());
   await go();
   await fs.writeFile(path.join(dir, 'state', 'version.json'), '{"v":0}');
   await fs.writeFile(path.join(dir, 'cache', 'version.json'), '{"v":0}');
@@ -349,7 +379,7 @@ test('資料版本不同（算法改過）：舊紀錄不沿用，從頭開始',
   const later = new Date(+NOW + DAY);
   const { site } = await go(later);
   assert.equal(site.games, 12);
-  assert.deepEqual((await one(10)).w, [800, Math.floor(later / DAY)], '最低價從這次重新記');
+  assert.deepEqual((await lows()).get(10), [800, Math.floor(later / DAY)], '最低價從這次重新記');
   assert.equal(site.since, '2026-12-26');
   await assert.rejects(fs.access(path.join(dir, 'cache', 'price-XX.json')), '用不到的舊檔也清掉');
 });
@@ -443,7 +473,7 @@ test('明明要錢、卻被 Steam 歸在免費的（例如戰地風雲 6）：�
     assert.deepEqual([tw[0].id, tw[0].price, tw[0].orig, tw[0].pct], [2020, 524, 2099, 75], '照熱銷排行排在前面');
     assert.equal((await sale('JP')).find((x) => x.id === 2020).price, 2000);
     const row = (await read(`cmp/${shardOf(2020, 4)}.json`)).G[2020];
-    assert.deepEqual([row.n, row.e, row.w[0]], ['戰地', 'Battle', 524]);
+    assert.deepEqual([row.n, row.e, row.p[0][0]], ['戰地', 'Battle', 524]);
     assert.ok(!(row.f & F.FREE));
     return tw[0].start;
   };

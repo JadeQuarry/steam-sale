@@ -59,7 +59,6 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
   }
   const meta = await readJson(S('meta.json'), {});
   meta.since ||= now.toISOString().slice(0, 10);
-  meta.sinceDay = Math.floor(Date.parse(meta.since + 'T00:00:00Z') / 86400000);
   meta.region ||= {};
   const base = await readJson(K('base.json'), null);
   const games = new Map(base ? base.map((g) => [g.id, g]) : []);
@@ -150,7 +149,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
     const singles = await single(packs);
     fresh.push(...singles);
     if (singles.size < packs.length) log(`  ${c.name}：${num(packs.length - singles.size)} 款的單買價沒查到，先沿用上次的`);
-    for (const [id, price] of fresh) if (price) rg.put(id, price, today);
+    for (const [id, price] of fresh) if (price) rg.put(id, price, today, nowSec);
     // 這次沒出現的：特價結束、下架，或只是剛好漏掉
     let doubt = [];
     if (full && r.complete) {
@@ -161,7 +160,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
     if (doubt.length) {
       const check = doubt.slice(0, c.cc === HOME ? lim('ITEM_LOOKUPS') : Math.floor(lim('ITEM_LOOKUPS') / 10));
       const answered = await single(check);
-      for (const [id, price] of answered) price ? rg.put(id, price, today) : rg.map.delete(id);
+      for (const [id, price] of answered) price ? rg.put(id, price, today, nowSec) : rg.map.delete(id);
       // 查不到的就當作特價已經結束
       for (const id of doubt) if (!answered.has(id) && rg.map.has(id)) rg.endSale(rg.map.get(id));
     }
@@ -301,7 +300,7 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
     const rg = regions.get(c.cc);
     if (!rg.map.size) continue;
     rg.first = !lastFree; // 第一次查到它們：不知道特價是哪天開始的
-    await getItems(http, { cc: c.cc, lang: c.lang || 'english', ids: ask, size: 50, data: DATA_OPTIONS, expired, onItem: (it) => { const price = parseSingle(it); price ? rg.put(it.appid, price, today) : rg.map.delete(it.appid); } });
+    await getItems(http, { cc: c.cc, lang: c.lang || 'english', ids: ask, size: 50, data: DATA_OPTIONS, expired, onItem: (it) => { const price = parseSingle(it); price ? rg.put(it.appid, price, today, nowSec) : rg.map.delete(it.appid); } });
     rg.first = false;
   }
   // 特價的熱銷排行也沒有它們：照全部遊戲的熱銷排行，插回該在的位置
@@ -331,13 +330,12 @@ export async function run({ http, stateDir, cacheDir, outDir, now = new Date(), 
     meta.notes = notes;
     meta.at = now.toISOString(); // 價格是什麼時候抓的
   }
-  const site = await buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, rankLog, tagNames, meta, nowSec, today, lim, free, week, dlc, soon: Object.entries(soon).map(([id, x]) => ({ id: Number(id), ...x })) });
+  const site = await buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, rankLog, tagNames, meta, nowSec, lim, free, week, dlc, soon: Object.entries(soon).map(([id, x]) => ({ id: Number(id), ...x })) });
   log(`── 完成 ── 遊戲 ${num(site.games)} 款（有詳細資料 ${num(site.withInfo)}），特價清單 熱門 ${num(site.on[0] + site.on[1])}＋其餘 ${num(site.on[2])}；免費 ${num(site.free.n)}（限時免費 ${site.free.gifts}、快改成付費 ${site.free.soon}、免費週末 ${site.free.weeks}、追加內容 ${site.free.dlc}）`);
 
   // ── 7. 存檔，下次接著用 ──
-  const { sinceDay: _d, ...keep } = meta;
   await writeJson(S('version.json'), { v: DATA_VERSION });
-  await writeJson(S('meta.json'), keep);
+  await writeJson(S('meta.json'), meta);
   await writeJson(S(`low-${HOME}.json`), regions.get(HOME).dumpLows());
   const soonIds = Object.keys(soon).map(Number);
   await writeJson(S('soon.json'), soon);

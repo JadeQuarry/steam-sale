@@ -2,7 +2,7 @@
 //
 // 特價的遊戲在大特賣時有七萬多款，全部放一個檔手機會很吃力，所以：
 //   on/0、on/1、on/2      特價中遊戲的基本資料（名稱、好評率、封面…），所有地區共用。0＝最熱門的一小批，1＝其餘熱門的，2＝評論很少的
-//   sale/地區-0、-1、-2   各地區的特價價格，順序跟上面對應，所以只要記「第幾款」
+//   sale/地區-0、-1、-2   各地區的特價價格，順序跟上面對應，所以只要記「第幾款」。l＝有史低標籤的（平史低＋新史低），n＝其中的新史低
 //   search/a、search/b    搜尋用的所有遊戲（a＝熱門，b＝其餘）
 //   cmp/0…1023            一款遊戲在各地區的價格（點進遊戲或看收藏時才讀其中一個檔）
 //   info/0…1023           一款遊戲的介紹、語言、截圖
@@ -12,7 +12,7 @@
 import fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { onSale, P, O, C, E, LOW, LD, SD } from './prices.mjs';
+import { onSale, lowFlag, NONE, P, O, C, E, SD, BASE, BD } from './prices.mjs';
 import { shardOf } from './pack.mjs';
 import { F } from './steam.mjs';
 import { HOME } from './config.mjs';
@@ -54,7 +54,7 @@ export function aliasOf(name, en, ja, sc) {
   return out.join('｜');
 }
 
-export async function buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, rankLog = {}, tagNames, meta, nowSec, today, lim, free = { list: [] }, week = new Map(), soon = [], dlc = [] }) {
+export async function buildSite({ outDir, games, names, regions, countries, detail, rankAll, rankSale, rankLog = {}, tagNames, meta, nowSec, lim, free = { list: [] }, week = new Map(), soon = [], dlc = [] }) {
   const SHARDS = lim('SHARDS');
   await fs.rm(outDir, { recursive: true, force: true });
   for (const d of ['on', 'sale', 'search', 'cmp', 'info']) await fs.mkdir(path.join(outDir, d), { recursive: true });
@@ -97,7 +97,6 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     });
   }
 
-  const histOk = today - meta.sinceDay >= lim('HISTORY_MIN_DAYS');
   const outCountries = [];
   for (const c of countries) {
     const rg = regions.get(c.cc);
@@ -116,12 +115,14 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     }
     const count = [];
     for (let k = 0; k < parts.length; k++) {
-      const x = [], s = [], o = [], pc = [], t = [], g = [], low = [];
+      const x = [], s = [], o = [], pc = [], t = [], g = [], low = [], fresh = [];
       const ends = new Map();
       parts[k].forEach((id, j) => {
         const v = rg.map.get(id);
         if (!onSale(v, nowSec)) return;
-        if (histOk && v[P] <= v[LOW]) low.push(x.length);
+        const flag = lowFlag(v);
+        if (flag) low.push(x.length);
+        if (flag === 2) fresh.push(x.length);
         x.push(j);
         s.push(v[P] / div);
         o.push(v[O] / div);
@@ -131,7 +132,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
         g.push(v[SD]);
       });
       count.push(x.length);
-      await write(`sale/${c.cc}-${k}.json`, { x: delta(x), s, o, c: pc, E: [...ends.keys()], t, ...(g.some(Boolean) ? { g } : {}), l: low });
+      await write(`sale/${c.cc}-${k}.json`, { x: delta(x), s, o, c: pc, E: [...ends.keys()], t, ...(g.some(Boolean) ? { g } : {}), l: low, ...(fresh.length ? { n: fresh } : {}) });
     }
     outCountries.push({ cc: c.cc, ...(c.tag ? { tag: c.tag } : {}), name: c.name, cur: c.cur, ok: true, div: 100 / div, n: count[0] + count[1], all: count[0] + count[1] + count[2], at: st.at || '', ...(st.stale ? { stale: 1 } : {}) });
   }
@@ -213,7 +214,8 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
     if (soonOf.has(id)) row.sp = [soonOf.get(id).w, soonOf.get(id).u]; // 開發者說哪天要改成付費、公告的編號
     if (g.pl) row.pl = g.pl;
     if (g.lr) row.l = [g.lr, g.lq];
-    if (hv) row.w = [hv[LOW] / 100, hv[LD]];
+    // 臺灣區「這一波特價之前」的最低價、那一天、標籤（0 不標、1 平史低、2 新史低）；不知道（開始記錄時就在特價）就不附
+    if (hv && hv[BASE] !== NONE) row.w = [hv[BASE] / 100, hv[BD], onSale(hv, nowSec) ? lowFlag(hv) : 0];
     sh.G[id] = row;
     const d = detail.get(id);
     if (d) {
@@ -239,7 +241,8 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
       const g = gameOf.get(id);
       const v = freeIds.has(id) ? null : homeMap.get(id);
       const cut = onSale(v, nowSec);
-      G[id] = [g.n, g.r, g.q, g.f, g.i, v ? (cut ? v[P] : v[O]) / 100 : freeIds.has(id) ? 0 : -1, v ? v[O] / 100 : 0, cut ? v[C] : 0, cut ? v[E] : 0];
+      const flag = cut ? lowFlag(v) : 0;
+      G[id] = [g.n, g.r, g.q, g.f, g.i, v ? (cut ? v[P] : v[O]) / 100 : freeIds.has(id) ? 0 : -1, v ? v[O] / 100 : 0, cut ? v[C] : 0, cut ? v[E] : 0, ...(flag ? [flag] : [])]; // 最後一欄：史低標籤，有才附
     }
     for (const k of ['d', 'w', 'm']) for (const f of ['now', 'prev']) if (rankOut[k][f]) rankOut[k][f] = rankOut[k][f].filter((id) => keep.has(id));
     await write('rank.json', { ...rankOut, G });
@@ -263,7 +266,7 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
   }
 
   const out = {
-    v: 1, updated: meta.at, built: new Date(nowSec * 1000).toISOString(), since: meta.since, histMinDays: lim('HISTORY_MIN_DAYS'), histOk,
+    v: 1, updated: meta.at, built: new Date(nowSec * 1000).toISOString(), since: meta.since,
     rates: meta.rates, ratesDate: meta.ratesDate, countries: outCountries, home: HOME, shards: SHARDS, mk: MK, rank: rankOut ? rankOut.day : '',
     hotReviews: lim('HOT_REVIEWS'), on: parts.map((x) => x.length), search: { a: sets.a.length, b: sets.b.length },
     games: gameOf.size, withInfo, bulk, free: { n: freeList.length, gifts: free.gift.length, soon: free.soon.length, weeks: free.week.length, dlc: free.dlc.length, good: lim('FREE_GOOD') }, notes: meta.notes || [],
