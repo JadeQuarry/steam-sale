@@ -142,12 +142,13 @@
   const loadSale = (cc, k) => once((S.sale[cc] ||= []), k, async () => {
     const [b, s] = await Promise.all([loadOn(k), getJson(`sale/${cc}-${k}.json`)]);
     const c = country(cc);
-    const low = new Set(s.l);
+    const low = new Set(s.l); // 有史低標籤的（平史低＋新史低）
+    const fresh = new Set(s.n || []); // 其中的新史低
     const first = S.meta.on.slice(0, k).reduce((a, x) => a + x, 0);
     let j = 0;
     return (S.sale[cc][k] = s.x.map((d, i) => {
       j += d;
-      return { id: b.id[j], n: b.n[j], e: b.e[j] || '', a: b.a[j] || '', r: b.r[j], q: b.q[j], f: b.f[j], d: b.d[j], i: b.i[j], s: s.s[i] / c.div, o: s.o[i] / c.div, c: s.c[i], t: s.E[s.t[i]], g: s.g ? s.g[i] : 0, low: low.has(i), ord: first + j };
+      return { id: b.id[j], n: b.n[j], e: b.e[j] || '', a: b.a[j] || '', r: b.r[j], q: b.q[j], f: b.f[j], d: b.d[j], i: b.i[j], s: s.s[i] / c.div, o: s.o[i] / c.div, c: s.c[i], t: s.E[s.t[i]], g: s.g ? s.g[i] : 0, low: fresh.has(i) ? 2 : low.has(i) ? 1 : 0, ord: first + j };
     }));
   });
   async function getEntry(id) {
@@ -183,7 +184,7 @@
     ['party', '派對', '關掉後，只拿掉「派對」標籤和篩選按鈕，遊戲照樣顯示。'],
     ['zh', '中文', '關掉後，只拿掉「繁中」「簡中」標籤和「有中文」按鈕，遊戲照樣顯示。'],
     ['deck', 'Steam Deck', '關掉後，只拿掉「Deck」標籤和「Steam Deck」按鈕，遊戲照樣顯示。'],
-    ['low', '史低', '關掉後，只拿掉「史低」標籤和篩選按鈕，遊戲照樣顯示。'],
+    ['low', '史低', '關掉後，只拿掉「新史低」「平史低」標籤和「史低」篩選按鈕，遊戲照樣顯示。'],
     ['tags', '玩家標籤', '關掉後，「評論」分頁不顯示玩家留的標籤，也不能新增。已經留下的不會刪除。'],
   ];
   // 資料庫裡的遊戲代碼。跟任天堂版共用同一個資料庫，所以用「est」加至少兩碼來區隔：
@@ -385,7 +386,11 @@
   const partyTag = (f) => (f & F.PARTY && siteOn('party') ? h('span', { class: 'tag party', title: 'Steam 玩家標為派對遊戲', text: '派對' }) : null);
   const zhTag = (f) => (!siteOn('zh') ? null : f & F.TC ? h('span', { class: 'tag zh', title: '有繁體中文', text: '繁中' }) : f & F.SC ? h('span', { class: 'tag zh maybe', title: '有簡體中文，沒有繁體', text: '簡中' }) : null);
   const deckTag = (f) => (deckOf(f) >= 2 && siteOn('deck') ? h('span', { class: 'tag', title: deckOf(f) === 3 ? 'Steam Deck 已驗證' : 'Steam Deck 可玩', text: 'Deck' }) : null);
-  const lowTag = () => (siteOn('low') ? h('span', { class: 'tag low', title: '目前是開始追蹤以來的最低價', text: '史低' }) : null);
+  // 史低標籤：現在的特價跟「這一波特價之前」的最低價比，一樣是平史低（1）、更便宜是新史低（2）。管理員關掉「史低」就都不顯示
+  const sinceText = () => S.meta.since.replace(/-/g, '/');
+  const LOW_NAME = { 1: '平史低', 2: '新史低' };
+  const lowTag = (flag) => (!LOW_NAME[flag] || !siteOn('low') ? null
+    : h('span', { class: 'tag low' + (flag === 2 ? ' new' : ''), title: `${sinceText()} 開始記錄以來，${flag === 2 ? '比這次特價之前的最低價還便宜' : '跟這次特價之前的最低價一樣'}`, text: LOW_NAME[flag] }));
   const markTags = (m) => [
     m.r !== undefined ? h('span', { class: 'tag rec', title: m.r || '站長推薦', text: '推薦' }) : null,
     ...S.site.cats.filter((c) => m.c.includes(c.id)).map((c) => h('span', { class: 'tag cat', text: c.name })),
@@ -435,7 +440,7 @@
       oninput: (ev) => { S.q = ev.target.value; updateList(true); } });
     const extra = h('span', { class: 'extra' }); // 站長推薦、分類標籤的篩選（由 drawExtra 填）
     const filters = h('div', { class: 'filters' }, seg, sort, tagToggles(redraw),
-      m.histOk && siteOn('low') ? toggle('low', '史低', '只看目前是追蹤以來最低價的遊戲', redraw) : null, extra, adultToggle(redraw),
+      siteOn('low') ? toggle('low', '史低', '只看新史低、平史低的遊戲', redraw) : null, extra, adultToggle(redraw),
       h('div', { class: 'field' }, input));
     const bulk = m.bulk && live(m.bulk.end) && S.cc === m.home
       ? h('p', { class: 'bulk' }, h('b', null, '大特賣進行中'), `多數特價到 ${md(m.bulk.end * 1000)} ${clock(m.bulk.end * 1000)} 為止`) : null;
@@ -566,7 +571,7 @@
     const isTw = c.cur === 'TWD';
     return listCard(r,
       [bigPrice(toTwd(r.s, c), isTw), h('span', { class: 'local' }, isTw ? null : money(r.s, c.cur) + ' ', h('s', null, money(r.o, c.cur)))],
-      [h('span', { class: 'tag pct', text: `−${r.c}%` }), r.low ? lowTag() : null],
+      [h('span', { class: 'tag pct', text: `−${r.c}%` }), lowTag(r.low)],
       whenTag(r.t));
   }
 
@@ -632,7 +637,7 @@
   const move = (n) => (n === null ? h('span', { class: 'move new', text: '新進榜' })
     : n === 0 ? h('span', { class: 'move', 'aria-label': '名次沒變', text: '—' })
       : h('span', { class: 'move ' + (n > 0 ? 'up' : 'down'), 'aria-label': `${n > 0 ? '上升' : '下降'} ${Math.abs(n)} 名`, text: `${n > 0 ? '▲' : '▼'}${Math.abs(n)}` }));
-  const boardRow = (id, [n, r, q, f, i, s, o, c, t]) => ({ id: Number(id), n, e: '', r, q, f, i, s, o, c, t });
+  const boardRow = (id, [n, r, q, f, i, s, o, c, t, low = 0]) => ({ id: Number(id), n, e: '', r, q, f, i, s, o, c, t, low }); // 最後一欄：史低標籤，有才有
   const boardShows = (id, g, sale) => {
     const r = boardRow(id, g);
     return visible(r) && (!S.hideAdult || !isAdult(r.f, markOf(r.id))) && r.s >= 0 && (!sale || (r.c > 0 && live(r.t)));
@@ -642,7 +647,7 @@
     const cut = r.c > 0 && live(r.t);
     return listCard(r,
       [bigPrice(cut ? r.s : r.o, true), cut ? h('span', { class: 'local' }, h('s', null, `NT$${nt(r.o)}`)) : null],
-      [moved, cut ? h('span', { class: 'tag pct', text: `−${r.c}%` }) : null],
+      [moved, cut ? h('span', { class: 'tag pct', text: `−${r.c}%` }) : null, cut ? lowTag(r.low) : null],
       cut ? whenTag(r.t) : null);
   }
 
@@ -850,9 +855,9 @@
     me.entry = entry;
     me.rows = priceRows(entry);
     const here = me.rows.find((x) => x.c.cc === S.meta.home);
-    const isLow = S.meta.histOk && here && here.sale && entry.w && here.now <= entry.w[0];
+    const hl = here && here.sale && entry.w ? entry.w[2] : 0; // entry.w＝[這一波特價之前的最低價, 那一天, 標籤]，只有臺灣區
     const chips = [
-      here && here.sale ? h('span', { class: 'tag pct', text: `−${here.pct}%` }) : null, isLow ? lowTag() : null,
+      here && here.sale ? h('span', { class: 'tag pct', text: `−${here.pct}%` }) : null, lowTag(hl),
       zhTag(entry.f), partyTag(entry.f), ...markTags(mark), deckTag(entry.f),
       entry.f & F.EARLY ? h('span', { class: 'tag', title: '還在開發中的搶先體驗版', text: '搶先體驗' }) : null, entry.f & F.VR ? h('span', { class: 'tag', text: '僅限 VR' }) : null,
     ].filter(Boolean);
@@ -953,11 +958,20 @@
   function pricePanel(g) {
     if (g.entry.f & F.FREE) return freePanel(g);
     const m = S.meta;
-    const w = g.entry.w;
+    const w = g.entry.w; // [這一波特價之前的最低價, 那一天, 標籤]；開始記錄時就在特價的沒有這一項
     const here = g.rows.find((x) => x.c.cc === m.home);
+    const was = () => [h('b', null, w[0] > 0 ? `NT$${nt(w[0])}` : '免費'), `（${ymd(w[1])}）`];
+    const hl = here && here.sale && w && siteOn('low') ? w[2] : 0;
+    const line = !here ? null
+      : !here.sale ? (w && w[0] < here.reg ? ['紀錄以來最低：', was()] : null)
+        : !w ? '開始記錄時就在特價，沒有之前的價格可以比。'
+          : hl === 2 ? [lowTag(2), ' 比之前的最低價 ', was(), ' 還便宜。']
+            : hl === 1 ? [lowTag(1), ' 跟之前的最低價一樣：', was(), '。']
+              : w[0] < here.now ? ['這次特價之前到過 ', was(), '，比現在便宜。']
+                : w[0] >= here.reg ? '紀錄裡之前沒有特價過。' : null;
     const past = [
-      here && w ? h('p', null, '追蹤以來最低：', h('b', null, w[0] > 0 ? `NT$${nt(w[0])}` : '免費'), here.now <= w[0] ? '，就是現在這個價格' : `（${ymd(w[1])}）`) : null,
-      h('p', { class: 'muted' }, `這裡從 ${m.since.replace(/-/g, '/')} 開始記錄，更早的歷史低價可以看：`),
+      line ? h('p', null, line) : null,
+      h('p', { class: 'muted' }, `這裡從 ${sinceText()} 開始記錄${siteOn('low') ? '；新史低、平史低是跟這次特價之前的最低價比' : ''}。更早的歷史低價可以看：`),
       h('p', { class: 'links' }, extLink(`https://steamdb.info/app/${g.id}/`, 'more-link', 'SteamDB ↗'), extLink(`https://isthereanydeal.com/steam/app/${g.id}/`, 'more-link', 'IsThereAnyDeal ↗')),
     ];
     const draw = (rows) => h('ol', { class: 'rows' }, rows.map((x, i) =>
@@ -1448,7 +1462,7 @@
   function drawAdmin(view, T) {
     const LATER = '其他人下次打開網站就會生效。';
     const switches = adminGroup(T, '標籤開關', true, (body, { save }) => {
-      body.append(h('ul', { class: 'sets' }, SITE_TAGS.map(([id, name, desc, more]) => switchRow(id, name, [desc, id === 'low' && !S.meta.histOk ? `現在還在累積紀錄，滿 ${S.meta.histMinDays} 天後才會開始標。` : more], siteOn(id), async (ev) => {
+      body.append(h('ul', { class: 'sets' }, SITE_TAGS.map(([id, name, desc, more]) => switchRow(id, name, [desc, more], siteOn(id), async (ev) => {
         const btn = ev.currentTarget;
         const off = siteOn(id) ? [...S.site.off, id] : S.site.off.filter((x) => x !== id);
         btn.setAttribute('aria-checked', String(!off.includes(id)));
@@ -1748,7 +1762,7 @@
           !siteOn('deck') ? null : h('li', null, h('span', { class: 'tag', text: 'Deck' }), ' Steam Deck 已驗證或可玩。'),
           S.hasRec ? h('li', null, h('span', { class: 'tag rec', text: '推薦' }), ' 站長推薦的遊戲，有些會附一句短評。') : null,
           S.liveCats.length ? h('li', null, S.liveCats.flatMap((c) => [h('span', { class: 'tag cat', text: c.name }), ' ']), '這是站長自己分的類。') : null,
-          !siteOn('low') ? null : h('li', null, lowTag(), ` 目前是 ${m.since.replace(/-/g, '/')} 開始追蹤以來的最低價${m.histOk ? '' : `，追蹤滿 ${m.histMinDays} 天後才會出現`}。更早的歷史低價請看遊戲頁面裡的 SteamDB 連結。`))),
+          !siteOn('low') ? null : h('li', null, lowTag(2), ' ', lowTag(1), ` 跟 ${sinceText()} 開始記錄以來、這次特價之前的最低價比：更便宜是新史低，一樣是平史低。之前沒有特價紀錄可以比的不會標，所以剛開始記錄的這段時間會比較少。更早的歷史低價請看遊戲頁面裡的 SteamDB 連結。`))),
       h('section', null, h('h2', null, '為什麼別的地區比較便宜卻不能買'),
         h('p', null, 'Steam 依你所在的國家定價。條款禁止用 VPN 等方式假裝在別的國家，違反可能被停用帳號；真的搬家才能換地區，要用當地發行的付款方式結帳，而且三個月只能換一次。所以各地區價格只當參考。')),
       playerTags() && !playerTags().demo && siteOn('tags') ? tagAbout() : null,
@@ -1826,7 +1840,6 @@
       return;
     }
     if (!country(S.cc) || !country(S.cc).ok) S.cc = S.meta.home;
-    if (!S.meta.histOk) S.low = false;
     showUpdated();
     showAdminTabs();
     showNotice();
