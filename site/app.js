@@ -1274,7 +1274,7 @@
     return (S.search[k] = d);
   });
   // 收藏與搜尋結果共用的一列
-  function resultRow({ id, n, e, r, q, f, img, now, reg, pct, end }) {
+  function resultRow({ id, n, e, r, q, f, img, now, reg, pct, end, low = 0 }) { // low＝史低標籤，收藏頁才有（搜尋的資料沒有這一項）
     const on = pct > 0 && live(end);
     const mark = markOf(id);
     return h('div', { class: 'card' },
@@ -1282,7 +1282,7 @@
         img === undefined ? null : thumb(id, isAdult(f, mark) ? null : img, n),
         h('span', { class: 'info' }, h('span', { class: 'title', text: n }), e ? h('span', { class: 'sub', text: e }) : null, reviewLine(q, r)),
         h('span', { class: 'price' }, now < 0 ? h('span', { class: 'local', text: '臺灣沒有販售' }) : [bigPrice(on ? now : reg, true), on ? h('span', { class: 'local' }, h('s', null, `NT$${nt(reg)}`)) : null]),
-        h('span', { class: 'foot' }, on ? h('span', { class: 'tag pct', text: `−${pct}%` }) : null, zhTag(f), partyTag(f), markTags(mark), deckTag(f), on ? h('span', { class: 'when' + (endText(end).soon ? ' soon' : ''), text: endText(end).text }) : now < 0 || f & F.FREE ? null : h('span', { class: 'when', text: '目前沒有特價' }))),
+        h('span', { class: 'foot' }, on ? h('span', { class: 'tag pct', text: `−${pct}%` }) : null, on ? lowTag(low) : null, zhTag(f), partyTag(f), markTags(mark), deckTag(f), on ? h('span', { class: 'when' + (endText(end).soon ? ' soon' : ''), text: endText(end).text }) : now < 0 || f & F.FREE ? null : h('span', { class: 'when', text: '目前沒有特價' }))),
       starBtn(id, 'star'));
   }
   async function renderSearch() {
@@ -1369,7 +1369,7 @@
       PUSH ? PUSH.box() : '',
       h('div', { class: 'rowlist' }, list.map(({ id, e, home }) => {
         if (!e) return h('div', { class: 'card' }, h('div', { class: 'result' }, h('span', { class: 'title', text: `編號 ${id} 目前沒有資料` }), h('span', { class: 'meta', text: '可能已下架，或暫時讀不到。按右邊星號可以移除。' })), starBtn(id, 'star'));
-        return resultRow({ id, n: e.n, e: e.e || '', r: e.r, q: e.q, f: e.f, img: e.i, now: home ? home.now : e.f & F.FREE ? 0 : -1, reg: home ? home.reg : 0, pct: home ? home.pct : 0, end: home ? home.end : 0 });
+        return resultRow({ id, n: e.n, e: e.e || '', r: e.r, q: e.q, f: e.f, img: e.i, now: home ? home.now : e.f & F.FREE ? 0 : -1, reg: home ? home.reg : 0, pct: home ? home.pct : 0, low: home && e.w ? e.w[2] : 0, end: home ? home.end : 0 });
       })),
       nopeSection());
   }
