@@ -298,14 +298,13 @@
     refreshDots();
     if (game && game.entry) showGame(game.id, game.entry, game.tab, true);
   }
-  // 公告：過了截止日就不顯示；看過按叉叉的人，同一則不再出現
+  // 公告：過了截止日就不顯示。看的人不能自己關，只有管理員能拿掉（樣子見 style.css 的 .notice）
   function showNotice() {
     const { text, until } = S.site.notice;
     const box = $('#notice');
     const over = until && Date.now() > new Date(until + 'T23:59:59').getTime();
-    box.hidden = !text || !!over || store.get('noticeSeen', '') === text;
-    if (box.hidden) return;
-    box.replaceChildren(h('span', { text }), h('button', { type: 'button', 'aria-label': '關閉公告', onclick: () => { store.set('noticeSeen', text); box.hidden = true; } }, svg(CLOSE)));
+    box.hidden = !text || !!over;
+    box.textContent = box.hidden ? '' : text;
   }
 
   // ───────── 不喜歡的遊戲、收藏 ─────────
@@ -1474,13 +1473,12 @@
     const notice = adminGroup(T, '網站公告', false, (body, { save, say }) => {
       const text = h('input', { type: 'text', id: 'noticeText', maxlength: '80', placeholder: '例如：冬季特賣到 1/5', autocomplete: 'off', value: S.site.notice.text });
       const until = h('input', { type: 'date', id: 'noticeUntil', value: S.site.notice.until });
-      body.append(h('p', { class: 'muted', text: '顯示在網站最上面，最多 80 個字。看過的人可以按叉叉關掉。' }),
+      body.append(h('p', { class: 'muted', text: '顯示在網站最上面，最多 80 個字。看的人不能自己關，要收起來就按「拿掉公告」；有填日期的話，過了那天會自動收起來。' }),
         h('label', { class: 'fld' }, h('span', null, '公告內容'), text), h('label', { class: 'fld' }, h('span', null, '顯示到哪一天（可以不填）'), until),
         h('p', { class: 'btns' },
           h('button', { type: 'button', class: 'ptag-ok', onclick: () => {
             const t = text.value.trim();
             if (!t) return (say.textContent = '先打公告的內容。');
-            store.set('noticeSeen', '');
             save({ notice: { text: t, until: until.value } }, `公告已放上去${until.value ? `，顯示到 ${until.value.slice(5).split('-').map(Number).join('/')}` : ''}。${LATER}`);
           } }, '放上公告'),
           h('button', { type: 'button', class: 'toggle', onclick: async () => {
