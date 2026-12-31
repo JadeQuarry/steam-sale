@@ -384,6 +384,25 @@ test('資料版本不同（算法改過）：舊紀錄不沿用，從頭開始',
   await assert.rejects(fs.access(path.join(dir, 'cache', 'price-XX.json')), '用不到的舊檔也清掉');
 });
 
+test('關注排行不列免費遊戲：本來就免費的排除、後面遞補；限時 0 元的付費遊戲照列；名次紀錄不改', async () => {
+  const gift = game(2010, { zh: '送的', price: { TW: [488, null, 0], JP: [2000, null, 0] }, keep: END, reviews: 3000 });
+  const { dir, steam, go, read } = await setup([...world(), ...FREE, gift]);
+  const day0 = Date.parse(new Date(NOW.getTime() + 8 * 3600000).toISOString().slice(0, 10)) / 1000;
+  steam.weekly = [[day0 - 7 * 86400, 1010, 90, 2010, 1020, 10]]; // 上一週：免費的 1010 第一名
+  await go();
+  const r = await read('rank.json');
+  const free = new Set(FREE.map((g) => g.id));
+  for (const k of ['d', 'w', 'm']) {
+    for (const f of ['now', 'prev']) assert.deepEqual((r[k][f] || []).filter((id) => free.has(id)), [], `${k}.${f} 不該有免費遊戲`);
+  }
+  assert.deepEqual(Object.keys(r.G).filter((id) => free.has(Number(id))), [], '附的遊戲資料裡也沒有');
+  assert.deepEqual(r.d.prev.slice(0, 3), [90, 2010, 10], '上一期：免費的拿掉後，後面的往前遞補');
+  assert.ok(r.d.now.includes(2010), '平常要錢、限時 0 元的照樣列');
+  assert.deepEqual(r.G[2010].slice(5, 8), [0, 488, 100]);
+  const log = JSON.parse(await fs.readFile(path.join(dir, 'state', 'rank.json'), 'utf8'));
+  assert.ok(Object.values(log.days).some((d) => d.tw[0] === 1010), '每天記下來的名次照舊完整記');
+});
+
 test('限時免費的買法：截止時間寫在 free_to_keep_ends（2026-12-25 的真實回應）', () => {
   const promo = { packageid: 1919031, final_price_in_cents: '0', original_price_in_cents: '80000', formatted_final_price: 'NT$ 0.00', discount_pct: 100, is_free_to_keep: true, free_to_keep_ends: 1798221600, package_group: 'default', free_to_keep_base_package: 264135 };
   const normal = { packageid: 264135, final_price_in_cents: '80000', formatted_final_price: 'NT$ 800.00', package_group: 'default' };

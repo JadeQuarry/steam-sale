@@ -231,7 +231,10 @@ export async function buildSite({ outDir, games, names, regions, countries, deta
   }
   // ── 關注排行 ──
   // 附上要顯示的遊戲資料（特價中的，加上每種排行的前 120 名）：[名稱, 評論數, 好評率, 標示, 封面, 現在價, 原價, 折扣, 截止]
-  const rankOut = boards(rankLog, (_, id) => (gameOf.has(id) ? id : 0), lim('RANK_TOP'));
+  // 本來就免費的遊戲不列（免費遊戲另外有「免費」頁），後面的往前遞補。平常要錢、限時 0 元的原價不是 0，照樣列。
+  // 每天記下來的名次（rankLog）照舊完整記，只在這裡輸出時排除
+  const alwaysFree = (id) => freeIds.has(id) || (homeMap.has(id) && homeMap.get(id)[O] === 0);
+  const rankOut = boards(rankLog, (_, id) => (gameOf.has(id) && !alwaysFree(id) ? id : 0), lim('RANK_TOP'));
   if (rankOut) {
     const lists = ['d', 'w', 'm'].flatMap((k) => [rankOut[k].now, rankOut[k].prev || []]);
     const keep = new Set(lists.flatMap((l) => l.slice(0, 120)));
