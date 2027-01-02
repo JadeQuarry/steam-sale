@@ -1,0 +1,4 @@
+登記 2 筆，有效 2 台裝置
+SSShop PC：1 台裝置開著通知，送出 0 則
+SSShop：1 台裝置開著通知，送出 0 則
+時間：2027-01-02T13:46:05Z　event=workflow_dispatch　run=53305819466　exit=0
